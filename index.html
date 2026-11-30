@@ -2104,6 +2104,21 @@ function detailPairs(d) {
   if (d.type === SPEED_T) return [['區域', area], ['類型', d.category], ['速限', d.speed ? `${d.speed} 公里` : ''], ['拍攝方向', d.dir ? `${dirArrow(d.dir)} ${d.dir}` : ''], ['取締項目', d.items], ['科技執法種類', d.tech], ['管轄分局', d.unit]];
   return [['區域', area], ['類別', d.category], ['地址', d.address], ['電話', d.phone], ['營業時間', d.hours]];
 }
+/* 政府活動四欄 → 活動內容細項＋配合單位（2027澎湖元宵、熊熊綜合系統同一套） */
+function govMerge(get) {
+  const sp = v => String(v || '').split(/[｜|│]/).map(x => x.trim());
+  const units = String(get('參加政府單位活動') || '').split(/[、,，|｜│]/).map(x => x.trim()).filter(Boolean);
+  const N = sp(get('政府活動名稱')), D = sp(get('政府活動日期範圍')), T = sp(get('政府活動時間')), C = sp(get('政府活動內容'));
+  const items = [], gov = [], texts = {};
+  units.forEach((u, i) => {
+    const n = N[i];
+    if (/[-－]/.test(u) || !n) { gov.push(u); return; }
+    gov.push(`${u}-${n}`);
+    items.push([D[i], T[i], n + (C[i] ? `（${C[i].replace(/[、|｜│]/g, '，')}）` : '')].filter(Boolean).join(' '));
+    if (C[i]) texts[n] = C[i];
+  });
+  return { items, gov: gov.join('、'), texts };
+}
 function imageUrl(value) {
   const raw = clean(value); if (!raw) return '';
   const match = raw.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i) || raw.match(/drive\.google\.com\/[^\s]*[?&]id=([a-zA-Z0-9_-]+)/i);
@@ -3303,7 +3318,15 @@ function normalizeSheetRow(row, config) {
   
   if (config.type === '廟宇') {
     const byPrefix = prefix => { const key = Object.keys(row).find(k => k.startsWith(prefix)); return key ? clean(row[key]) : ''; };
-    const lantern = { theme: byPrefix('元宵主題'), feature: byPrefix('元宵特色'), dates: byPrefix('元宵活動日期'), time: fmtTime(byPrefix('元宵活動時間')), content: byPrefix('元宵活動內容'), gov: byPrefix('參加政府單位活動') };
+    const lantern = { theme: byPrefix('元宵主題'), feature: byPrefix('元宵特色'), dates: byPrefix('元宵活動日期'), time: fmtTime(byPrefix('元宵活動時間')), content: byPrefix('元宵活動內容'), dm: byPrefix('元宵活動DM'), gov: byPrefix('參加政府單位活動') };
+    /* 政府活動：政府活動名稱／日期範圍／時間／內容四欄（兩個以上單位用「｜」隔開，順序同參加政府單位活動）
+       併成活動內容的一項「日期 時間 名稱」，配合單位寫成「單位-活動名稱」 */
+    const gv = govMerge(byPrefix);
+    lantern.ownContent = lantern.content;
+    lantern.govItems = gv.items;
+    if (gv.items.length) lantern.content = [lantern.content, ...gv.items].filter(Boolean).join('｜');
+    if (gv.gov) lantern.gov = gv.gov;
+    lantern.govText = gv.texts;
     if (Object.values(lantern).some(Boolean)) d.lantern = lantern;
     d.history = byPrefix('廟宇史蹟'); d.legend = byPrefix('傳說');
   }
@@ -5073,7 +5096,9 @@ const Lantern = (() => {
      判斷：同一個政府單位底下有兩間以上廟宇都寫了同一項，或寫了年份。扣掉後活動內容沒資料就不顯示 */
   const splitItems = v => String(v || '').split(/[、,，;；\n]+/).map(s => s.trim()).filter(Boolean);
   function govSplit(d) {
-    const L = d.lantern, gv = clean(L.gov || ''), items = splitItems(L.content);
+    const L = d.lantern;
+    if (L.govItems && L.govItems.length) return { content: L.ownContent, gov: L.gov };   /* 政府活動已經在自己的欄位 */
+    const gv = clean(L.gov || ''), items = splitItems(L.content);
     if (!checkValid(gv) || !items.length) return { content: L.content, gov: L.gov };
     const count = new Map();
     for (const x of temples()) if (clean(x.lantern.gov || '') === gv) for (const it of new Set(splitItems(x.lantern.content))) count.set(it, (count.get(it) || 0) + 1);
@@ -7096,7 +7121,7 @@ const TempleInfo = (() => {
         ${row('座標', `${d.lat.toFixed(7)}, ${d.lng.toFixed(7)}`)}
       </div>
       ${d.lantern ? `<div class="tp-sec"><h4>🏮 元宵活動</h4><div class="tp-rows tp-wide">
-        ${rowAll('元宵主題', esc(L.theme))}${rowAll('元宵特色', L.feature ? richText(L.feature) : '')}${rowAll('元宵活動日期', esc(Lantern.periodText(d)))}${rowAll('元宵活動時間', esc(L.time))}${rowAll('元宵活動內容', lnHtml)}${rowAll('參加政府單位活動', esc(L.gov))}
+        ${rowAll('元宵主題', esc(L.theme))}${rowAll('元宵特色', L.feature ? richText(L.feature) : '')}${rowAll('元宵活動日期', esc(Lantern.periodText(d)))}${rowAll('元宵活動時間', esc(L.time))}${rowAll('元宵活動內容', lnHtml)}${L.dm && imageUrl(L.dm) ? rowAll('元宵活動DM', `<a href="${esc(L.dm)}" target="_blank" rel="noopener noreferrer"><img class="tp-pic" src="${esc(imageUrl(L.dm))}" alt="" referrerpolicy="no-referrer"></a>`) : ''}${rowAll('參加政府單位活動', esc(L.gov))}
       </div></div>` : ''}
       ${d.legend ? `<div class="tp-sec"><h4>📜 傳說</h4><p class="tp-text">${richText(d.legend)}</p></div>` : ''}
       <a class="tp-go" href="${esc(getTargetUrl(d))}" target="_blank" rel="noopener noreferrer">開啟 Google 地圖</a>
