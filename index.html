@@ -3326,8 +3326,7 @@ function normalizeSheetRow(row, config) {
     lantern.govItems = gv.items;
     if (gv.items.length) lantern.content = [lantern.content, ...gv.items].filter(Boolean).join('｜');
     if (gv.gov) lantern.gov = gv.gov;
-    lantern.govText = gv.texts;
-    if (Object.values(lantern).some(Boolean)) d.lantern = lantern;
+    if ([lantern.theme, lantern.feature, lantern.dates, lantern.time, lantern.content, lantern.dm, lantern.gov].some(Boolean)) d.lantern = lantern;
     d.history = byPrefix('廟宇史蹟'); d.legend = byPrefix('傳說');
   }
   if (config.key === '港口、遊客中心') { d.desc = pick('簡易說明'); d.legend = pick('傳說'); d.category = clean(row['主類別']) === '交通設施' ? '港口' : '遊客中心'; }
@@ -4955,7 +4954,7 @@ const Lantern = (() => {
     const s = times.length ? times[0] : null, e = times.length > 1 ? times[1] : null;
     const timeLabel = s === null ? '' : e === null ? minHM(s) : `${minHM(s)}-${minHM(e)}`;
     const label = [dateLabel, timeLabel].filter(Boolean).join(' ');
-    return { raw: text, name, days: segs.length ? spec.days : null, wd, s, e, label, text: label ? `${label} ${name}` : name };
+    return { raw: text, name, days: segs.length ? spec.days : null, wd, s, e, label, dateLabel, timeLabel, text: label ? `${label} ${name}` : name };
   }
   function contentItems(content) {
     const out = [];
@@ -4974,6 +4973,7 @@ const Lantern = (() => {
     const L = d.lantern;
     if (L._ln && L._ln.key === `${L.content}\u0001${L.dates}`) return L._ln;
     const items = contentItems(L.content);
+    items.forEach(it => { it.gov = (L.govItems || []).some(g => clean(g) === it.raw); });
     let period = dateRange(L.dates);
     const ds = items.flatMap(it => it.days || []).sort();
     if (ds.length) period = period ? { start: ds[0] < period.start ? ds[0] : period.start, end: ds[ds.length - 1] > period.end ? ds[ds.length - 1] : period.end } : { start: ds[0], end: ds[ds.length - 1] };
@@ -5006,9 +5006,27 @@ const Lantern = (() => {
   // 熊寶工作中表格：每項一行，前面標日期時間；指定某天時那天沒有的標「非本日」，現在進行中的標「進行中」
   const contentLines = (d, day) => items(d).map(it => it.text + (day && !itemOn(d, it, day) ? '（非本日）' : itemLive(d, it) ? '（進行中）' : '')).join('\n');
   // 網頁：卡片、詳細資訊的單一細項
+  /* 活動狀態（只看日期）：已結束不顯示；今天是活動日＝進行中（有期間寫「進行中・至 MM/DD」）；否則看下一個活動日：明天開始／後天開始／N 天後開始 */
+  const itemDays = (d, it) => {
+    if (it.days) return it.days;
+    const r = period(d); if (!r) return [];
+    const out = []; for (let k = r.start, i = 0; k <= r.end && i < 400; k = addDays(k, 1), i++) if (!it.wd || it.wd.includes(weekdayOf(k))) out.push(k);
+    return out;
+  };
+  function itemStatus(d, it) {
+    const ds = itemDays(d, it), k = todayKey();
+    if (!ds.length) return { text: '' };
+    if (ds[ds.length - 1] < k) return { past: true };
+    if (ds.includes(k)) return { live: true, text: ds[0] !== ds[ds.length - 1] ? `進行中・至 ${ds[ds.length - 1].slice(5)}` : '進行中' };
+    const n = ds.find(x => x > k), g = daysBetween(k, n);
+    return { text: g === 1 ? '明天開始' : g === 2 ? '後天開始' : `${g} 天後開始` };
+  }
+  const NOTE = '<span style="color:#d32f2f">(以廟方實際提供資訊為準)</span>';
   const itemHtml = (d, it, day) => {
-    const off = Boolean(day) && !itemOn(d, it, day), live = !off && itemLive(d, it);
-    return { off, live, html: `${it.label ? `<b class="ln-it-when">${esc(it.label)}</b> ` : ''}${richText(it.name)}${off ? '<em class="ln-tag off">非本日</em>' : ''}${live ? '<em class="ln-tag live">進行中</em>' : ''}` };
+    const off = Boolean(day) && !itemOn(d, it, day), st = itemStatus(d, it), live = !off && Boolean(st.live);
+    const name = it.gov ? esc(it.name) : [...String(it.name).split(/(?<=。)/).map(x => x.trim()).filter(Boolean).map(richText), NOTE].join('<br>');
+    const head = [it.dateLabel ? `<b class="ln-it-when">${esc(it.dateLabel)}</b>` : '', name, it.timeLabel ? `<b class="ln-it-when">${esc(it.timeLabel)}</b>` : ''].filter(Boolean).join(' ');
+    return { off, live, past: Boolean(st.past), html: `${head}${off ? '<em class="ln-tag off">非本日</em>' : ''}${!off && st.text ? `<em class="ln-tag live">${esc(st.text)}</em>` : ''}` };
   };
   // 活動名稱：元宵主題；沒有主題就用活動內容細項名稱（不含日期時間）。比對用的鍵去掉空白、全半形差異
   const actName = d => clean(d.lantern.theme) || items(d).map(it => it.name).filter(Boolean).join('、') || '元宵活動';
@@ -5037,7 +5055,7 @@ const Lantern = (() => {
   function card(d) {
     const L = d.lantern, g = govFlags(L.gov), src = imageUrl(d.image);
     const pic = src ? `<img class="ln-pic js-zoom-any" src="${esc(src)}" data-full="${esc(src)}" alt="${esc(d.name)}" loading="lazy" referrerpolicy="no-referrer">` : '<span class="ln-pic" aria-hidden="true">🏮</span>';
-    const day = dateSel.value, list = items(d).map(it => itemHtml(d, it, day));
+    const day = dateSel.value, list = items(d).map(it => itemHtml(d, it, day)).filter(x => !x.past);
     return `<article class="ln-card"><div class="ln-top">${pic}<div><h3 class="ln-theme">${esc(L.theme || '元宵活動')}</h3><span class="ln-temple">${esc(d.name)}</span><span class="ln-meta">${esc([d.region, d.village].filter(Boolean).join('・'))}${d.deity ? `・主祀 ${esc(d.deity)}` : ''}</span><div class="ln-badges">${isToday(d) ? '<span class="ln-badge now">今天有活動</span>' : ''}${g.nsa ? '<span class="ln-badge nsa">澎管處活動</span>' : ''}${g.cul ? '<span class="ln-badge cul">文化局活動</span>' : ''}</div></div></div>
       <div class="ln-body">
         ${L.dates || period(d) || L.time ? `<div class="ln-when">${L.dates || period(d) ? `<span>📅 ${esc(shortRange(d))}</span>` : ''}${L.time ? `<span>🕘 ${esc(L.time)}</span>` : ''}</div>` : ''}
@@ -7102,6 +7120,7 @@ const TempleInfo = (() => {
       let plain = null;
       Lantern.items(d).forEach(it => {
         const x = Lantern.itemHtml(d, it, day), span = `<span class="${x.off ? 'off' : x.live ? 'live' : ''}">${x.html}</span>`;
+        if (x.past) return;
         if (it.label) parts.push(`<div class="tp-ln-line">${span}</div>`);
         else if (plain) plain.push(span);
         else { plain = [span]; parts.push(plain); }
