@@ -726,6 +726,213 @@
 
   add('要查什麼或記什麼，直接打給我（不用照固定格式）：\n11/15 分海\n11/15 潮汐\n11/14 宵夜 111\n澎南 湖西 美食\n白沙 早餐\n馬公 景點\n2027元宵\n當前航班\n11/16 高雄 AE361 10:00（免稅卡）', 'bear');
 
+  /* ── DM 判讀更新：輸入廟名列出廟宇（表格＋修改按鈕）；丟 DM（拖曳、貼上、DM 按鈕）自動判讀；
+        對照表「更新前｜更新後（可修改）」，按送出才寫入，寫入後重新讀取再出現 ── */
+  const DM = (() => {
+    const F = ['元宵主題', '元宵特色', '元宵活動日期範圍', '元宵活動時間', '元宵活動內容', '元宵活動DM',
+      '參加政府單位活動', '政府活動名稱', '政府活動日期範圍', '政府活動時間', '政府活動內容', '政府活動DM'];
+    const TOKEN = '〔這張DM〕';
+    const TOWN = { '馬公市': ['#9a3412', '#ffedd5'], '湖西鄉': ['#166534', '#dcfce7'], '白沙鄉': ['#0f766e', '#ccfbf1'],
+      '西嶼鄉': ['#86198f', '#fae8ff'], '望安鄉': ['#1e3a8a', '#dbeafe'], '七美鄉': ['#854d0e', '#fef3c7'] };
+    const css = document.createElement('style');
+    css.textContent = `
+      .dm-t{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:4px;font-size:13px}
+      .dm-t th{background:#3f3f46;color:#fff;font-weight:400;padding:5px 6px;text-align:left;font-size:12px}
+      .dm-t td{padding:5px 6px;border-bottom:2px solid #fff;vertical-align:middle;color:#1f2937;word-break:break-word}
+      .dm-t td.k{color:#fff}
+      .dm-t tr.lx td.k{background:#c2410c}.dm-t tr.lx td{background:#ffedd5}.dm-t tr.lx td.k{background:#c2410c}
+      .dm-t tr.gv td.k{background:#6d28d9}.dm-t tr.gv td{background:#ede9fe}.dm-t tr.gv td.k{background:#6d28d9}
+      .dm-t tr.ch td.o,.dm-t tr.ch td.n{outline:2px solid #b91c1c;outline-offset:-2px}
+      .dm-t td.o{white-space:pre-wrap;vertical-align:top}.dm-t tr.lx td,.dm-t tr.gv td{vertical-align:top}
+      .dm-t textarea{width:100%;box-sizing:border-box;border:1px solid #d6d3d1;border-radius:4px;font:inherit;font-size:12px;padding:3px 4px;resize:vertical;min-height:26px;color:#1f2937;background:#fff}
+      .dm-b{display:inline-block;background:#b91c1c;color:#fff;border:1px solid #991b1b;border-radius:6px;padding:4px 12px;font:inherit;font-size:12px;cursor:pointer}
+      .dm-b:disabled{opacity:.5;cursor:default}
+      .dm-ok{font-size:12px;color:#166534;margin-top:4px}.dm-err{font-size:12px;color:#b91c1c;margin-top:4px}
+      .dm-row{display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap}
+      .dm-row input{font:inherit;font-size:14px;padding:4px 8px;border:1.5px solid #d6bd96;border-radius:8px;min-width:0;flex:1}
+      .dm-img{display:block;max-width:160px;max-height:160px;border-radius:8px;margin-top:4px}
+      #dmPick{font:inherit;font-weight:bold;padding:6px 10px;border:1.5px solid #c2410c;border-radius:10px;background:#fff;color:#c2410c;cursor:pointer}
+      .msg.dm-wide{max-width:97%}`;
+    document.head.appendChild(css);
+    const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const ask = async o => { const r = await window.desk.ask('\u0001dm ' + JSON.stringify(o)); return (r && r.dm) || { error: '熊寶系統沒有回覆，請再試一次' }; };
+    let T = null, pending = null;
+    async function load(force) {
+      if (T && !force) return T;
+      const r = await ask({ op: 'temples' });
+      if (r.error) throw new Error(r.error);
+      T = r; return T;
+    }
+    const ci = k => T.head.findIndex(h => h === k || h.indexOf(k) === 0);
+    const obj = r => ({ town: r[ci('區域(鄉市)')] || '', vil: r[ci('區域(村里)')] || '', name: r[ci('廟宇名稱')] || '', deity: r[ci('主祀')] || '',
+      v: Object.fromEntries(F.map(f => [f, String(r[ci(f)] == null ? '' : r[ci(f)])])) });
+    const norm = s => String(s).replace(/[\s\-－‧·・()（）]/g, '');
+    const all = () => T.rows.map(obj);
+    const byName = q => { const n = norm(q); return all().filter(t => norm(t.name).includes(n) || (n.length >= 3 && n.includes(norm(t.name)))); };
+    function inText(txt) {
+      const n = norm(txt), list = all();
+      const full = list.filter(t => norm(t.name).length >= 3 && n.includes(norm(t.name)));
+      if (full.length) return full;
+      return list.filter(t => { const b = norm(String(t.name).replace(/^.*?[-－]/, '')); return b.length >= 3 && n.includes(b); });
+    }
+    const looks = q => !/\d/.test(q) && q.length >= 2 && q.length <= 14 && /宮|廟|殿|祠|寺|堂|館|壇|府|亭|巖|岩/.test(q);
+
+    /* DM 文字判讀：日期、時間、主辦單位、活動名稱、說明（說明不帶年份，句子用「。」） */
+    function parse(raw) {
+      const t = String(raw || '').replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 65248))
+        .replace(/：/g, ':').replace(/[～〜~—–至到]/g, m => /[至到]/.test(m) ? m : '-').replace(/\r/g, '');
+      const lines = t.split('\n').map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
+      const ds = [];
+      for (const m of t.matchAll(/(?:(\d{4}|1\d{2})\s*[\/.年]\s*)?(\d{1,2})\s*[\/.月]\s*(\d{1,2})\s*日?/g)) {
+        const y = m[1] ? (+m[1] < 1000 ? +m[1] + 1911 : +m[1]) : 2027, mo = +m[2], d = +m[3];
+        if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) ds.push(`${y}/${String(mo).padStart(2, '0')}/${String(d).padStart(2, '0')}`);
+      }
+      const uniq = [...new Set(ds)].sort();
+      const date = !uniq.length ? '' : uniq.length === 1 ? uniq[0] : `${uniq[0]}-${uniq[uniq.length - 1]}`;
+      const tm = t.match(/(\d{1,2}):(\d{2})\s*[-至到]\s*(\d{1,2}):(\d{2})/);
+      const time = tm ? `${tm[1].padStart(2, '0')}:${tm[2]}-${tm[3].padStart(2, '0')}:${tm[4]}` : '';
+      const unit = /文化局/.test(t) ? '文化局' : /澎管處|國家風景區|風景區管理處/.test(t) ? '澎管處' : '';
+      const skip = /\d{1,2}\s*[\/.月]\s*\d{1,2}|\d{1,2}:\d{2}|電話|地址|主辦|協辦|承辦|指導|贊助|單位|http|www/;
+      const cand = lines.filter(l => !skip.test(l) && l.length >= 4 && l.length <= 22);
+      const name = (cand.find(l => /活動|乞龜|祈龜|摸彩|擲筊|祈福|遶境|繞境|踩街|龜|燈|元宵/.test(l)) || cand[0] || '').replace(/[。，,]$/, '');
+      const rest = lines.filter(l => l !== name && !/電話|地址|http|www|日期|時間|地點/.test(l) && !/\d{1,2}\s*[\/.月]\s*\d{1,2}|\d{1,2}:\d{2}/.test(l) && !/^[^\s，。、]{2,8}(宮|廟|殿|祠|寺|堂|館|壇|府|亭|巖|岩)$/.test(l))
+        .map(l => l.replace(/(\d{4}|1\d{2})\s*年\s*/g, '').replace(/\b\d{4}\s*\/\s*(?=\d{1,2}\s*\/)/g, ''));
+      const content = rest.map(l => /[。！？!?]$/.test(l) ? l : l + '。').join('').replace(/、。/g, '、').replace(/。{2,}/g, '。');
+      return { kind: unit ? 'g' : 't', unit, name, date, time, content };
+    }
+    /* 判讀結果併進原本資料：政府活動照參加政府單位活動的順序，兩個以上單位用「｜」 */
+    function merge(v, p, hasImg) {
+      const a = { ...v };
+      if (p.kind === 't') {
+        if (p.name) a['元宵特色'] = p.name;
+        if (p.date) a['元宵活動日期範圍'] = p.date;
+        if (p.time) a['元宵活動時間'] = p.time;
+        if (p.content) a['元宵活動內容'] = p.content;
+        if (hasImg) a['元宵活動DM'] = TOKEN;
+        return a;
+      }
+      const units = String(v['參加政府單位活動'] || '').split(/[、,，|｜]/).map(x => x.trim()).filter(Boolean);
+      let i = units.indexOf(p.unit);
+      if (i < 0) { units.push(p.unit); i = units.length - 1; }
+      a['參加政府單位活動'] = units.join('、');
+      const put = (k, val) => { const seg = String(v[k] || '').split(/[｜|]/); while (seg.length < units.length) seg.push(''); if (val) seg[i] = val; a[k] = units.length > 1 ? seg.slice(0, units.length).join('｜') : seg[0]; };
+      put('政府活動名稱', p.name); put('政府活動日期範圍', p.date); put('政府活動時間', p.time); put('政府活動內容', p.content);
+      put('政府活動DM', hasImg ? TOKEN : '');
+      return a;
+    }
+
+    function list(rows, note) {
+      const d = bubble('bear rich dm-wide');
+      d.innerHTML = (note ? `<div>${esc(note)}</div>` : '') + `<table class="dm-t"><colgroup><col style="width:18%"><col style="width:18%"><col style="width:28%"><col style="width:20%"><col style="width:16%"></colgroup>
+        <tr><th>區域(鄉市)</th><th>區域(村里)</th><th>廟名</th><th>主祀</th><th>修改</th></tr>${rows.map((t, i) => {
+          const c = TOWN[t.town] || ['#57534e', '#f5f5f4'];
+          return `<tr><td class="k" style="background:${c[0]}">${esc(t.town)}</td><td style="background:${c[1]}">${esc(t.vil)}</td><td style="background:${c[1]}">${esc(t.name)}</td><td style="background:${c[1]}">${esc(t.deity)}</td><td style="background:${c[1]}"><button type="button" class="dm-b" data-i="${i}">修改</button></td></tr>`;
+        }).join('')}</table>`;
+      d.querySelectorAll('[data-i]').forEach(b => b.addEventListener('click', () => compare(rows[+b.dataset.i])));
+      scroll();
+    }
+    function compare(t, after) {
+      const img = pending && pending.image;
+      if (!after) after = pending ? merge(t.v, pending.p, !!img) : t.v;
+      const d = bubble('bear rich dm-wide');
+      d.innerHTML = `<div>${esc(t.name)}（${esc(t.town)} ${esc(t.vil)}）</div>${img ? `<img class="dm-img" src="data:image/jpeg;base64,${img}" alt="">` : ''}
+        <table class="dm-t"><colgroup><col style="width:24%"><col style="width:38%"><col style="width:38%"></colgroup>
+        <tr><th>欄位</th><th>更新前</th><th>更新後（可修改）</th></tr>${F.map((f, j) => `<tr class="${j < 6 ? 'lx' : 'gv'}${(after[f] || '') !== (t.v[f] || '') ? ' ch' : ''}" data-f="${esc(f)}"><td class="k">${esc(f)}</td><td class="o">${esc(t.v[f] || '（空白）')}</td><td class="n"><textarea rows="${Math.min(6, Math.max(1, Math.ceil(String(after[f] || '').length / 14)))}">${esc(after[f] || '')}</textarea></td></tr>`).join('')}</table>
+        <div style="text-align:right;margin-top:6px"><button type="button" class="dm-b dm-send">送出</button></div><div class="dm-msg"></div>`;
+      d.querySelectorAll('tr[data-f]').forEach(tr => tr.querySelector('textarea').addEventListener('input', e => tr.classList.toggle('ch', e.target.value !== (t.v[tr.dataset.f] || ''))));
+      const btn = d.querySelector('.dm-send'), msg = d.querySelector('.dm-msg');
+      btn.addEventListener('click', () => submit(t, d, btn, msg, img));
+      pending = null;
+      scroll();
+    }
+    async function submit(t, d, btn, msg, img) {
+      const fields = {};
+      d.querySelectorAll('tr[data-f]').forEach(tr => { const v = tr.querySelector('textarea').value.trim(); if (v !== (t.v[tr.dataset.f] || '')) fields[tr.dataset.f] = v; });
+      if (!Object.keys(fields).length) { msg.className = 'dm-msg dm-err'; msg.textContent = '沒有變動的欄位'; return; }
+      const useImg = img && Object.values(fields).some(v => v.includes(TOKEN));
+      btn.disabled = true; msg.className = 'dm-msg dm-ok'; msg.textContent = '寫入中…';
+      const r = await ask({ op: 'write', name: t.name, village: t.vil, fields, image: useImg ? img : '' });
+      if (r.error) {
+        btn.disabled = false; msg.className = 'dm-msg dm-err'; msg.textContent = r.error;
+        if (r.auth || r.setup) conn(r.setup, msg, () => submit(t, d, btn, msg, img));
+        return;
+      }
+      T = { head: r.head, rows: r.rows };
+      msg.className = 'dm-msg dm-ok'; msg.textContent = '寫入完成，已重新讀取最新資料';
+      const fresh = all().find(x => x.name === t.name && x.vil === t.vil);
+      if (fresh) compare(fresh);
+    }
+    /* 密碼（和更新連線網址）只放在記憶體，關掉要重新輸入 */
+    function conn(needUrl, after, retry) {
+      const box = document.createElement('div');
+      box.className = 'dm-row';
+      box.innerHTML = `${needUrl ? '<input class="dm-u" placeholder="更新連線網址">' : ''}<input class="dm-p" type="password" placeholder="更新密碼"><button type="button" class="dm-b">確認</button>`;
+      after.after(box);
+      const go = async () => {
+        const url = needUrl ? box.querySelector('.dm-u').value.trim() : '', pass = box.querySelector('.dm-p').value;
+        if ((needUrl && !url) || !pass) return;
+        await ask({ op: 'conn', url, pass });
+        box.remove(); retry();
+      };
+      box.querySelector('.dm-b').addEventListener('click', go);
+      box.querySelector('.dm-p').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); go(); } });
+      box.querySelector('input').focus();
+      scroll();
+    }
+    async function text(q) {
+      if (!looks(q)) return false;
+      try { await load(); } catch (_) { return false; }
+      const rows = byName(q);
+      if (!rows.length) return false;
+      list(rows);
+      return true;
+    }
+    /* 圖片：縮到 1600px 內轉 JPEG，判讀後找廟名；找到一間直接出對照表，多間先列表，找不到請輸入廟名 */
+    function shrink(file) {
+      return new Promise((ok, no) => {
+        const url = URL.createObjectURL(file), im = new Image();
+        im.onload = () => { const k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas');
+          c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+          c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', 0.88).split(',')[1]); };
+        im.onerror = () => { URL.revokeObjectURL(url); no(new Error('讀不到這張圖片')); };
+        im.src = url;
+      });
+    }
+    async function image(file) {
+      if (!file || !/^image\//.test(file.type)) return;
+      let b64;
+      try { b64 = await shrink(file); } catch (e) { add(e.message, 'bear'); return; }
+      const me = bubble('me'); me.innerHTML = `<img class="dm-img" src="data:image/jpeg;base64,${b64}" alt="">`;
+      const wait = add('熊寶判讀 DM 中…', 'bear wait');
+      const go = async () => {
+        const r = await ask({ op: 'ocr', image: b64 });
+        if (r.error) {
+          wait.textContent = r.error; wait.className = 'msg bear';
+          if (r.auth || r.setup) conn(r.setup, wait, () => { wait.textContent = '熊寶判讀 DM 中…'; wait.className = 'msg bear wait'; go(); });
+          return;
+        }
+        wait.remove();
+        try { await load(); } catch (e) { add(e.message, 'bear'); return; }
+        pending = { p: parse(r.text), image: b64 };
+        const c = inText(r.text);
+        if (c.length === 1) compare(c[0]);
+        else if (c.length > 1) list(c, '這張 DM 對到這幾間，點要修改的那一間：');
+        else add('DM 上找不到廟名，請輸入廟名（例如：龍德宮），再點「修改」', 'bear');
+      };
+      go();
+    }
+    /* DM 按鈕＋拖曳＋貼上 */
+    const pick = document.createElement('input'); pick.type = 'file'; pick.accept = 'image/*'; pick.hidden = true;
+    const pb = document.createElement('button'); pb.type = 'button'; pb.id = 'dmPick'; pb.textContent = 'DM'; pb.title = '上傳 DM 判讀更新';
+    form.insertBefore(pb, send); form.appendChild(pick);
+    pb.addEventListener('click', () => pick.click());
+    pick.addEventListener('change', () => { image(pick.files[0]); pick.value = ''; });
+    document.addEventListener('dragover', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+    document.addEventListener('drop', e => { const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) { e.preventDefault(); image(f); } });
+    document.addEventListener('paste', e => { const it = [...((e.clipboardData && e.clipboardData.items) || [])].find(x => /^image\//.test(x.type)); if (it) { e.preventDefault(); image(it.getAsFile()); } });
+    return { text };
+  })();
+
   form.addEventListener('submit', async e => {
     e.preventDefault();
     const text = input.value.trim();
@@ -743,6 +950,7 @@
         const lack = [!draft.date && '離境日期', !draft.flight && '航班', !draft.time && '離境時間'].filter(Boolean);
         add(`免稅卡還缺：${lack.join('、')}\n例如：11/16 高雄 AE361 10:00`, 'bear');
       } else {
+        if (await DM.text(one)) return;
         const wait = add('熊寶處理中…', 'bear wait');
         let reply;
         try { reply = await window.desk.ask(text); } catch (_) { reply = '連不上熊寶系統，請確認網路後再試一次'; }

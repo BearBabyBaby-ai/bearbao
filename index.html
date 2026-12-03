@@ -8219,9 +8219,47 @@ if (window.bearDesktop) {
       return { blocks };
     }
 
+    /* DM 判讀更新（熊寶桌寵、熊寶系統小熊寶、熊寶總控系統小熊寶共用）：讀廟宇全部欄位、判讀 DM、寫入
+       更新連線網址寫在 DM_API；密碼只放在記憶體，關掉就要重新輸入 */
+    const DM_API = '';
+    let dmApi = DM_API, dmPass = '';
+    async function dmCall(action, payload, ms) {
+      if (!dmApi) { const e = new Error('更新連線尚未設定'); e.setup = true; throw e; }
+      if (!dmPass) { const e = new Error('請輸入更新密碼'); e.auth = true; throw e; }
+      const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), ms || 90000);
+      try {
+        const res = await fetch(dmApi, { method: 'POST', body: JSON.stringify({ ...payload, action, token: dmPass }), signal: ctrl.signal, redirect: 'follow' });
+        let o; try { o = await res.json(); } catch (_) { const e = new Error('更新連線網址有誤'); e.setup = true; throw e; }
+        if (o.auth === false) { dmPass = ''; const e = new Error('密碼錯誤，請重新輸入'); e.auth = true; throw e; }
+        if (!o.ok) throw new Error(o.error || '處理失敗');
+        return o.data;
+      } catch (err) {
+        if (err.name === 'AbortError') throw new Error('連線逾時，請稍後再試');
+        if (err instanceof TypeError) throw new Error('無法連線，請確認網路後再試');
+        throw err;
+      } finally { clearTimeout(timer); }
+    }
+    async function dmTemples() {
+      const rows = await loadSheetRows(HUB_ID, { gid: HUB_GIDS.temple, sheet: '廟宇' });
+      return { head: rows[0].map(x => String(x).trim()), rows: rows.slice(1).filter(r => String(r[2] || '').trim()) };
+    }
+    async function dmOp(p) {
+      try {
+        if (p.op === 'temples') return { dm: await dmTemples() };
+        if (p.op === 'conn') { if (p.url) dmApi = String(p.url).trim(); if (p.pass) dmPass = String(p.pass); return { dm: { ok: true } }; }
+        if (p.op === 'ocr') return { dm: await dmCall('ocr', { image: p.image, mime: 'image/jpeg' }, 120000) };
+        if (p.op === 'write') {
+          const r = await dmCall('write', { name: p.name, village: p.village, fields: p.fields, image: p.image || '', mime: 'image/jpeg' }, 120000);
+          return { dm: { ...r, ...(await dmTemples()) } };
+        }
+        return { dm: { error: '不支援的動作' } };
+      } catch (err) { return { dm: { error: err.message || '處理失敗', auth: !!err.auth, setup: !!err.setup } }; }
+    }
+
     async function run(text, opts = {}) {
       const raw = String(text || '');
       if (raw.startsWith('\u0001uba ')) { try { return await uba(JSON.parse(raw.slice(5))); } catch (_) { return { uba: { error: '查詢失敗' } }; } }
+      if (raw.startsWith('\u0001dm ')) { try { return await dmOp(JSON.parse(raw.slice(4))); } catch (_) { return { dm: { error: '處理失敗' } }; } }
       const QO = !!(opts && opts.query);
       const help = QO ? HELP.replace('\n11/14 宵夜 111', '') : HELP;
       const s = plain(String(text || '').replace(/\s+/g, ' ').trim());
