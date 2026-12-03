@@ -5554,13 +5554,19 @@ const dateKeyOf = v => (parseDates(v)[0] || '');
 const SUSPECT_NOTE = '此筆疑似已有手動輸入';
 /* 轉現金／轉出到現金（項目寫「轉現金」「轉出到現金」「轉為現金」等）：由存款轉到現金，不算收入或支出 */
 const isCashTransfer = l => /轉(?:出)?(?:到|為|成)?現金/.test(String(l['項目'] || ''));
+/* 轉存款（項目寫「現金轉存款」「轉存款」等，備註寫手續費）：由現金轉到存款，不算收入或支出 */
+const TRANSFER_FEE = 15;
+const feeOf = l => { const m = String(l['備註'] || '').match(/手續費\s*(\d+)/); return m ? Number(m[1]) : 0; };
+const isDepositTransfer = l => !isCashTransfer(l) && /現金轉存|轉存款|轉存到存款/.test(String(l['項目'] || '')) && feeOf(l) > 0;
+/* 轉現金、轉存款另記的手續費（支出 15、類別手續費）：算進支出，現金／存款已在轉帳那筆扣過 */
+const isTransferFee = l => String(l['類別'] || '') === '手續費' && /^(?:轉現金|轉存款)手續費$/.test(String(l['備註'] || '').trim());
 /* 初始剩餘金額：收入、項目寫「…餘額」（例如 2026/10/31 存款餘額）＝下個月 1 日的初始剩餘金額，不算收入，算進下個月的結餘 */
 const isOpening = l => l['收支'] === '收入' && /餘額/.test(String(l['項目'] || ''));
 const openingMonth = l => { const d = dateKeyOf(l['日期']); return d ? addDays(d, 1).slice(0, 7) : ''; };
 const openingOf = m => (Fin.data && Fin.data.ledger || []).filter(l => isOpening(l) && openingMonth(l) === m).reduce((s, l) => s + numOf(l['金額']), 0);
 /* 備註寫「還沒付」「還沒扣款」：不納入（付了把備註拿掉就會算） */
 const isUnpaid = l => /還沒付|還沒扣款/.test(String(l['備註'] || ''));
-const ledAmt = l => String(l['備註'] || '').includes(SUSPECT_NOTE) || isCashTransfer(l) || isUnpaid(l) || isOpening(l) ? 0 : numOf(l['金額']);
+const ledAmt = l => String(l['備註'] || '').includes(SUSPECT_NOTE) || isCashTransfer(l) || isDepositTransfer(l) || isUnpaid(l) || isOpening(l) ? 0 : numOf(l['金額']);
 // 重要資訊提醒：日期欄位展開成每一天（YYYY/MM/DD）
 // 單日｜民國年（2～3 位數加 1911）｜多個單日（「、」「+」「，」空格分開）｜期間（「-」「至」「到」）｜期間後加「週一、週四」只取那幾個星期
 // 日期後面的 (一) 只是註記；單日後面寫星期不算條件；期間前後顛倒自動對調
@@ -6403,7 +6409,7 @@ const Finance = (() => {
   /* 總餘額：從第一筆紀錄累計到該月底（收入 − 支出） */
   /* 現金／存款：從起始金額開始，只加減起始日期（含）之後的紀錄
      支出：付款方式是現金或空白 → 現金，其他 → 存款；收入：付款方式是現金 → 現金，其他或空白 → 存款
-     轉現金／轉出到現金：存款減少、現金增加 */
+     轉現金／轉出到現金：存款減少、現金增加；轉存款：現金減少、存款增加（備註有手續費：另一邊只加扣掉手續費的金額） */
   function balances() {
     const st = CFG.balanceStart, k = todayKey();
     let cash = st.cash, deposit = st.deposit;
@@ -6412,7 +6418,9 @@ const Finance = (() => {
       if (!d || d < st.date || d > k || isUnpaid(l) || isOpening(l)) return;
       if (d === st.date && st.after && String(l.ID || '').slice(1, 13) <= st.after) return;   /* 起始當天：起算時間之前記的已包含在起始金額 */
       const pay = String(l['付款方式'] || '').trim(), amt = ledAmt(l);
-      if (isCashTransfer(l)) { const t = numOf(l['金額']); deposit -= t; cash += t; return; }   /* 存款 → 現金 */
+      if (isCashTransfer(l)) { const t = numOf(l['金額']); deposit -= t; cash += t - feeOf(l); return; }   /* 存款 → 現金（備註有手續費：現金只加扣掉手續費的金額） */
+      if (isDepositTransfer(l)) { const t = numOf(l['金額']); cash -= t; deposit += t - feeOf(l); return; }   /* 現金 → 存款 */
+      if (isTransferFee(l)) return;   /* 手續費已在轉帳那筆扣過 */
       if (l['收支'] === '收入') { if (/現金/.test(pay)) cash += amt; else deposit += amt; }
       else if (!pay || /現金/.test(pay)) cash -= amt; else deposit -= amt;
     });
@@ -6598,7 +6606,7 @@ const Finance = (() => {
       ${field({ name: '收支', label: '收支', type: 'select', options: ['支出', '收入'], value: type })}
       ${field({ name: '日期', label: '日期', type: 'date', value: dateInput(dateKeyOf(l['日期']) || todayKey()) })}
       ${field({ name: '金額', label: '金額（元）', type: 'number', value: l['金額'] ?? '', inputmode: 'decimal', required: true })}
-      ${field({ name: '類別', label: '類別', type: 'select', options: cats(type).length ? cats(type) : ['其他'], value: l['類別'] })}
+      ${field({ name: '類別', label: '類別', type: 'select', options: [...new Set([...(cats(type).length ? cats(type) : ['其他']), ...(l['類別'] ? [l['類別']] : [])])], value: l['類別'] })}
       ${field({ name: '項目', label: '項目', value: l['項目'], full: true, placeholder: '例如：午餐、電費、薪資' })}
       ${field({ name: '付款方式', label: '付款方式', type: 'select', options: ['', ...(st.payments || [])], value: l['付款方式'] || '' })}
       ${field({ name: '備註', label: '備註', value: l['備註'] })}
@@ -7441,6 +7449,15 @@ if (window.bearDesktop) {
       const st = (Fin.data && Fin.data.settings) || {};
       const exp = st.expense || [], inc = st.income || [], pays = st.payments || [];
       item = item.replace(/消夜/g, '宵夜');
+      /* 轉現金、轉存款：金額加手續費 15 元（例如 轉現金1000 → 1015，存款扣 1015、現金加 1000），手續費另記一筆支出 15（類別：手續費），總額只少 15 */
+      const toCash = isCashTransfer({ '項目': item }), toDeposit = !toCash && isDepositTransfer({ '項目': item, '備註': `手續費${TRANSFER_FEE}` });
+      if (toCash || toDeposit) {
+        const total = amount + TRANSFER_FEE, tag = toCash ? '轉現金' : '轉存款';
+        await Fin.call('saveLedger', { item: { '收支': '支出', '日期': key, '金額': String(total), '類別': '其他', '項目': item, '付款方式': toCash ? '' : '現金', '備註': `手續費${TRANSFER_FEE}` } });
+        await Fin.call('saveLedger', { item: { '收支': '支出', '日期': key, '金額': String(TRANSFER_FEE), '類別': '手續費', '項目': '手續費', '付款方式': toCash ? '轉帳' : '現金', '備註': `${tag}手續費` } });
+        Fin.sync(true).catch(() => {});
+        return `✅ 已記帳：${key} ${item} ${money(total)} 元（手續費 ${TRANSFER_FEE} 元・${toCash ? `存款扣 ${money(total)} 元、現金加 ${money(amount)} 元` : `現金扣 ${money(total)} 元、存款加 ${money(amount)} 元`}）\n✅ 已記帳：${key} 支出 手續費 ${TRANSFER_FEE} 元（手續費）`;
+      }
       /* 類別沿用最近一筆同項目（旅遊期間的旅遊支出類別不沿用） */
       const same = [...((Fin.data && Fin.data.ledger) || [])].reverse().find(l => String(l['項目'] || '').trim() === item && !String(l['類別'] || '').startsWith('旅遊支出'));
       let type = '支出', cat = '', pay = '';
@@ -7949,7 +7966,7 @@ if (window.bearDesktop) {
             if (keep(st)) {
               const d = st.tk ? T.get(st.tk) : null;
               const label = st.n ? no(st.n) : '廟';
-              list.push({ label, name: st.name + (st.n === 1 ? '（起點）' : st.n && st.n === last ? '（終點）' : ''), raw: st.name, d, n: st.n || 0, lat: st.lat, lng: st.lng, url: st.url || '' });
+              list.push({ label, name: st.name + (st.n === 1 ? '（起點）' : st.n && st.n === last ? '（終點）' : ''), raw: st.name, d, sk: st.sk || '', n: st.n || 0, lat: st.lat, lng: st.lng, url: st.url || '' });
             }
             (plan[r.key] || []).filter(a => a.at.si === si && a.at.i === i).forEach(a => list.push({ label: '廟', name: a.d.name, raw: a.d.name, d: a.d, n: 0 }));
             if (!st.wp) set.extra.filter(x => x.route === r.key && x.after === st.name).forEach(x => list.push({ label: '廟', name: x.label || x.name, raw: x.label || x.name, d: byName(x.name), n: 0 }));
@@ -7964,81 +7981,72 @@ if (window.bearDesktop) {
       const allDates = spanOf(info.flatMap(x => x.temples.map(t => t.d)));
       const row = ({ it, d }) => [it.label, it.raw, [d.region, d.village].filter(Boolean).join('／'), d.deity || '', datesOf(d), Lantern.contentLines(d) || '', d.lantern.gov || '', d.address || ''];
       const HEAD = ['站號', '廟宇', '鄉市／村里', '主祀', '元宵日期', '元宵活動', '配合單位', '地址'];
-      const stopText = x => x.secs.map(sec => sec.list.map(it => `${it.label} ${it.name}`).join(' → ')).join('\n\n') + (x.r.walk ? `\n\n步行段為 ${x.r.walk}。` : '');
-      // 發表用 TXT：主標題 →「2027 超級龜龜｜路線名稱」→ 元宵日期 → 站數與活動廟宇數 → 活動廟宇 → 精選景點 → 完整路線
-      // 發表用 TXT：照「2027超級龜龜_路線_發布用.txt」的格式
+      // 景點站：對到景點資料（景點名稱＠村里；對不到用名稱比對）
       const normName = v => String(v || '').replace(/[\s\-－（）()]/g, '').replace(/温/g, '溫').replace(/樑/g, '梁');
       const spots = all.filter(d => d.type === '景點');
+      const spotOf = it => {
+        if (it.d) return null;
+        if (it.sk) { const [n, v] = it.sk.split('@'); const hit = spots.find(d => clean((d.raw || {})['景點名稱']) === n && clean((d.raw || {})['區域(村里)']) === v); if (hit) return hit; }
+        const n = normName(it.raw);
+        return spots.find(d => normName(d.name) === n) || spots.find(d => normName(d.name).includes(n) || n.includes(normName(d.name))) || null;
+      };
       const geo = (la, ln) => `https://maps.google.com/?q=${la},${ln}`;
       const linkOfStop = it => {
+        if (it.d) return validFullUrl(PlaceSearch.getFoodField(it.d.raw || {}, '短網址')) || it.d.mapUrl || geo(clean((it.d.raw || {}).Latitude), clean((it.d.raw || {}).Longitude));
+        const sp = spotOf(it);
+        if (sp && valid((sp.raw || {})['短網址'])) return clean(sp.raw['短網址']);
         if (it.url) return it.url;
-        if (it.d) return it.d.mapUrl || geo(clean((it.d.raw || {}).Latitude), clean((it.d.raw || {}).Longitude));
-        const n = normName(it.raw), sp = spots.find(d => normName(d.name) === n) || spots.find(d => normName(d.name).includes(n) || n.includes(normName(d.name)));
         if (sp && sp.mapUrl) return sp.mapUrl;
         if (it.lat != null && it.lng != null) return geo(Number(it.lat).toFixed(7), Number(it.lng).toFixed(7));
         return sp ? geo(clean((sp.raw || {}).Latitude), clean((sp.raw || {}).Longitude)) : '';
       };
-      const dayText = span => { const m = String(span || '').match(/^(\d{4})\/(\d{2})\/(\d{2})(?:－(\d{2})\/(\d{2}))?$/); if (!m) return span || ''; const one = `${m[1]} 年 ${Number(m[2])} 月 ${Number(m[3])} 日`; return m[4] ? `${one}－${m[4] === m[2] ? '' : Number(m[4]) + ' 月 '}${Number(m[5])} 日` : one; };
-      const pubText = x => {
-        const all = x.secs.flatMap(sec => sec.list);
-        const feat = all.filter(it => it.n && (x.r.feat || []).includes(it.n));
-        // 同一間廟宇出現兩次（起點＝終點）合併成 01/18
-        const act = x.temples.map(({ it, d }) => `${all.filter(o => o.d === d).map(o => o.label).join('/')} ${it.raw}`);
-        const out = [x.r.theme, `2027 超級龜龜｜${x.r.name}`, `元宵節｜${x.dates.map(dayText).join('、')}`, `${x.total} 站・${x.temples.length} 間活動廟宇`, '',
-          '【活動廟宇】', ...act, '', '【精選景點】', ...feat.map(it => `${it.label} ${it.raw}`), '', '【完整路線】'];
-        if (x.r.walk) {
-          const [a, b] = x.r.walk.split(/[–-]/).map(Number);
-          out.push(`步行段｜${all.filter(it => it.n >= a && it.n <= b).map(it => `${it.label} ${it.raw}`).join(' → ')}`, '');
-        }
-        x.secs.forEach((sec, si) => {
-          if (si) out.push('');
-          out.push(sec.title);
-          sec.list.forEach(it => {
-            const tags = [it.d && it.d.lantern ? '［活動廟宇］' : '', it.n === 1 ? '［起點］' : it.n && it.n === x.last ? '［終點］' : ''].filter(Boolean).join(' ');
-            out.push(`${it.label} ${it.raw}${tags ? ' ' + tags : ''}`);
-            const url = linkOfStop(it);
-            if (url) out.push(` ${url}`);
-            if (it.d && it.d.lantern && it.d.address) out.push(` 地址 ${it.d.address}`);
-          });
-        });
-        return out.join('\n');
+      // 相同站點（例如起點＝終點的澎湖天后宮）只列一次，站號寫「01/18」
+      const keyOfStop = it => it.d || it.raw;
+      const uniqStops = x => { const allStops = x.secs.flatMap(sec => sec.list), seen = new Set(); return x.secs.map(sec => ({ title: sec.title, list: sec.list.filter(it => { const k = keyOfStop(it); if (seen.has(k)) return false; seen.add(k); return true; }).map(it => ({ it, same: allStops.filter(o => keyOfStop(o) === keyOfStop(it)) })) })).filter(sec => sec.list.length); };
+      // 發表用 TXT：照熊熊綜合系統「批次生圖指令」發布用（標題＋每個點位一段，分隔線隔開）；有元宵資訊的廟宇，元宵資訊加在廟宇資訊裡
+      const stopPub = (it, label) => {
+        const d = it.d, head = `站號：${label}\n`, url = linkOfStop(it);
+        const withUrl = t => /^短網址：/m.test(t) || !url ? t : `${t}\n短網址：${url}`;
+        if (d && d.lantern) return head + withUrl(noFull(Lantern.publishText(d)).trimEnd().replace(/^廟宇名稱：.*$/m, `廟宇名稱：${clean((d.raw || {})['廟宇名稱']) || d.name}`));
+        if (d) return head + withUrl(pubText(templeItem(d.raw || {})));
+        const sp = spotOf(it);
+        if (sp) return head + withUrl(pubText(spotItem(sp.raw || {})));
+        return head + withUrl(`名稱：${it.raw}`);
       };
+      const routeTxt = x => `${x.r.name}-元宵路線推薦\n\n` + uniqStops(x).flatMap(sec => sec.list).map(({ it, same }) => stopPub(it, same.map(o => o.label).join('/')) + SEP).join('');
       const blocks = [];
       // 元宵資訊一律用表格呈現（不放DM圖）
       if (routes.length === 1) {
         const x = info[0];
         // 只有一張表格：完整路線，每一段一列段落標題；活動廟宇整列金色（同路線DM的金色站號），並帶出元宵資訊
-        const stopRows = [], stopStyles = [];
-        const STOP_HEAD = ['站號', '站點', '鄉市／村里', '主祀', '元宵日期', '元宵活動', '配合單位', '地址', '備註'];
-        // 相同站點（例如起點＝終點的澎湖天后宮）合併成一列，站號寫「01/18」，備註寫「起點・終點」
-        const keyOfStop = it => it.d || it.raw;
-        const allStops = x.secs.flatMap(sec => sec.list), seen = new Set();
-        x.secs.forEach(sec => {
-          const rows = sec.list.filter(it => { const k = keyOfStop(it); if (seen.has(k)) return false; seen.add(k); return true; });
-          if (!rows.length) return;
-          stopRows.push({ group: sec.title }); stopStyles.push(null);
-          rows.forEach(it => {
-            const d = it.d, act = Boolean(d && d.lantern), same = allStops.filter(o => keyOfStop(o) === keyOfStop(it));
+        const stopRows = [], stopStyles = [], stopLinks = [];
+        // 每個點位一列，帶出點位資訊（景點：鄉市／村里、地址、短網址；廟宇：主祀、電話、地址、短網址）；有元宵資訊的廟宇加上元宵資訊，整列金色
+        const STOP_HEAD = ['站號', '站點', '鄉市／村里', '主祀', '元宵日期', '元宵活動', '配合單位', '地址', '電話', '短網址', '備註'];
+        uniqStops(x).forEach(sec => {
+          stopRows.push({ group: sec.title }); stopStyles.push(null); stopLinks.push(null);
+          sec.list.forEach(({ it, same }) => {
+            const d = it.d, act = Boolean(d && d.lantern), sp = spotOf(it), r = (sp && sp.raw) || {};
             const ends = [same.some(o => o.n === 1) ? '起點' : '', same.some(o => o.n && o.n === x.last) ? '終點' : ''].filter(Boolean);
             const note = [act ? '活動廟宇' : '', ...ends].filter(Boolean).join('・');
-            const label = same.map(o => o.label).join('/');
-            stopRows.push(act
-              ? [label, it.raw, [d.region, d.village].filter(Boolean).join('／'), d.deity || '', datesOf(d), Lantern.contentLines(d) || d.lantern.theme || '', d.lantern.gov || '', d.address || '', note]
-              : [label, it.raw, '', '', '', '', '', '', note]);
+            const label = same.map(o => o.label).join('/'), url = linkOfStop(it);
+            const area = d ? [d.region, d.village].filter(Boolean).join('／') : [r['區域(鄉市)'], r['區域(村里)']].filter(valid).join('／');
+            const addr = d ? (d.address || '') : (valid(r['地址']) ? clean(r['地址']) : '');
+            stopRows.push([label, it.raw, area, d ? d.deity || '' : '', act ? datesOf(d) : '', act ? Lantern.contentLines(d) || d.lantern.theme || '' : '', act ? d.lantern.gov || '' : '', addr, d && valid(d.phone) ? d.phone : '', url, note]);
             stopStyles.push(act ? STOP_HEAD.map((_, c) => c === 0 ? ['#c9a227', '#ffffff'] : ['#fff3c4', '#000000']) : null);
+            stopLinks.push(url ? STOP_HEAD.map((h, c) => h === '短網址' ? url : '') : null);
           });
         });
         const title = `${x.r.name}｜${x.r.theme}（元宵節 ${x.dates.join('、')}・${x.total} 站・${x.temples.length} 間活動廟宇）`;
         blocks.push({ type: 'title', text: title },
-          { type: 'table', title, head: STOP_HEAD, rows: stopRows, styles: stopStyles, foot: x.r.walk ? [['步行段', x.r.walk]] : [], copyBtn: true });
-        return { blocks, files: [{ label: '發表用TXT', name: `${x.r.name}元宵推薦.txt`, content: pubText(x) }] };
+          { type: 'table', title, head: STOP_HEAD, rows: stopRows, styles: stopStyles, links: stopLinks, foot: x.r.walk ? [['步行段', x.r.walk]] : [], copyBtn: true });
+        return { blocks, files: [{ label: '發表用TXT', name: `${x.r.name}元宵推薦.txt`, content: routeTxt(x) }] };
       }
       // 五大路線：點一條路線，再出現該路線的資訊
       blocks.push({ type: 'title', text: '澎湖元宵五大路線（點路線看該路線資訊）' },
         { type: 'pick', head: ['路線', '主題', '站數', '活動廟宇', '元宵日期', '起點', '終點'],
           rows: info.map(x => { const st = x.secs.flatMap(sec => sec.list).filter(it => it.n); return [x.r.name, x.r.theme, `${x.total} 站`, `${x.temples.length} 間`, x.dates.join('、'), st.length ? st[0].raw : '', st.length ? st[st.length - 1].raw : '']; }),
           cmds: info.map(x => `${x.r.name}元宵推薦`) });
-      return { blocks, files: [{ label: '發表用TXT', name: '元宵路線推薦.txt', content: info.map(pubText).join(SEP) }] };
+      return { blocks, files: [{ label: '發表用TXT', name: '元宵路線推薦.txt', content: info.map(routeTxt).join('\n') }] };
     }
 
     async function lnOp(p) {
