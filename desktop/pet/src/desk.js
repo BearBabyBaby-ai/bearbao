@@ -734,8 +734,8 @@
     const F = ['元宵主題', '元宵特色', '元宵活動日期範圍', '元宵活動時間', '元宵活動內容', '元宵活動DM',
       '參加政府單位活動', '政府活動名稱', '政府活動日期範圍', '政府活動時間', '政府活動內容', '政府活動DM'];
     const TOKEN = '〔這張DM〕';
-    const TOWN = { '馬公市': ['#9a3412', '#ffedd5'], '湖西鄉': ['#166534', '#dcfce7'], '白沙鄉': ['#0f766e', '#ccfbf1'],
-      '西嶼鄉': ['#86198f', '#fae8ff'], '望安鄉': ['#1e3a8a', '#dbeafe'], '七美鄉': ['#854d0e', '#fef3c7'] };
+    const TOWN = { '馬公市': ['#b91c1c', '#fee2e2'], '湖西鄉': ['#15803d', '#dcfce7'], '白沙鄉': ['#1d4ed8', '#dbeafe'],
+      '西嶼鄉': ['#a16207', '#fef3c7'], '望安鄉': ['#7e22ce', '#f3e8ff'], '七美鄉': ['#be185d', '#fce7f3'] };
     const css = document.createElement('style');
     css.textContent = `
       .dm-t{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:4px;font-size:13px}
@@ -755,7 +755,9 @@
       .dm-row input{font:inherit;font-size:14px;padding:4px 8px;border:1.5px solid #d6bd96;border-radius:8px;min-width:0;flex:1}
       .dm-img{display:block;max-width:160px;max-height:160px;border-radius:8px;margin-top:4px}
       #dmPick{font:inherit;font-weight:bold;padding:6px 10px;border:1.5px solid #c2410c;border-radius:10px;background:#fff;color:#c2410c;cursor:pointer}
-      .msg.dm-wide{max-width:97%}`;
+      .msg.dm-wide{max-width:97%}
+      .msg.dm-wide .b-title,.msg.dm-wide .b-head{font-weight:400}
+      .msg.dm-wide .files button{color:#1f2937;border-color:#876c4b;font-weight:400}`;
     document.head.appendChild(css);
     const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     const ask = async o => { const r = await window.desk.ask('\u0001dm ' + JSON.stringify(o)); return (r && r.dm) || { error: '熊寶系統沒有回覆，請再試一次' }; };
@@ -940,7 +942,11 @@
     }
     function lnInfo(x) {
       const d = bubble('bear rich dm-wide');
-      const tbl = (rows, cls) => `<table class="dm-t"><colgroup><col style="width:28%"><col style="width:72%"></colgroup>${rows.map(([k, v]) => `<tr class="${typeof cls === 'function' ? cls(k) : cls}"><td class="k">${esc(k)}</td><td style="white-space:pre-wrap">${esc(v)}</td></tr>`).join('')}</table>`;
+      /* 廟宇資訊：每個欄位不同顏色（區域用該鄉市的顏色） */
+      const town = String((x.temple.find(r => r[0] === '區域') || [, ''])[1]).split('-')[0];
+      const FC = { '區域': TOWN[town] || ['#57534e', '#f5f5f4'], '廟名': ['#0f766e', '#ccfbf1'], '主祀': ['#a16207', '#fef3c7'], '地址': ['#4d7c0f', '#ecfccb'],
+        '電話': ['#0369a1', '#e0f2fe'], '廟宇史蹟': ['#9f1239', '#ffe4e6'], '傳說': ['#3f3f46', '#f4f4f5'] };
+      const tbl = (rows, cls) => `<table class="dm-t"><colgroup><col style="width:28%"><col style="width:72%"></colgroup>${rows.map(([k, v]) => { const c = cls === 'tp' && FC[k]; return `<tr class="${typeof cls === 'function' ? cls(k) : cls}"><td class="k"${c ? ` style="background:${c[0]}"` : ''}>${esc(k)}</td><td style="white-space:pre-wrap${c ? `;background:${c[1]}` : ''}">${esc(v)}</td></tr>`; }).join('')}</table>`;
       d.innerHTML = `${x.pic ? `<img class="b-img" src="${esc(x.pic)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<div class="b-title">${esc(x.name)}</div>
         <div class="b-head">廟宇資訊</div>${tbl(x.temple, 'tp')}${x.lantern.length ? `<div class="b-head">元宵活動資訊</div>${tbl(x.lantern, k => k === '參加政府單位活動' ? 'gv' : 'lx')}` : ''}`;
       const img = () => stack([tableCanvas({ head: ['廟宇資訊', ''], rows: x.temple }, x.name), ...(x.lantern.length ? [tableCanvas({ head: ['元宵活動資訊', ''], rows: x.lantern }, '')] : [])]);
