@@ -7463,6 +7463,9 @@ if (window.bearDesktop) {
       const ym = today.slice(0, 7);
       return { from: `${ym}/01`, to: `${ym}/31`, label: `${ym}（本月）`, month: ym, rest: t };
     }
+    // 查帳時舊紀錄的旅遊支出併到一般類別算（只改顯示，紀錄本身不動）
+    const LED_MERGE = { '旅遊支出-交通': '交通', '旅遊支出-住宿': '居家', '旅遊支出-吃食': '餐飲日用' };
+    const catOf = l => { const c = String(l['類別'] || '').trim() || '其他'; return LED_MERGE[c] || c; };
     async function ledgerQuery(s) {
       if (!Fin.ready()) return '財務管理還沒連線，請先到熊寶系統的「財務管理」完成連線';
       try { await Fin.sync(true); } catch (_) { if (!Fin.data) return '財務資料讀取失敗，請確認網路後再試一次'; }
@@ -7475,7 +7478,7 @@ if (window.bearDesktop) {
         const outs = inP.filter(x => x.l['收支'] !== '收入'), ins = inP.filter(x => x.l['收支'] === '收入');
         const out = outs.reduce((a, x) => a + ledAmt(x.l), 0), inc = ins.reduce((a, x) => a + ledAmt(x.l), 0);
         const byCat = new Map();
-        outs.forEach(x => { const v = ledAmt(x.l); if (!v) return; const c = x.l['類別'] || '其他'; const o = byCat.get(c) || { v: 0, n: 0 }; o.v += v; o.n += 1; byCat.set(c, o); });
+        outs.forEach(x => { const v = ledAmt(x.l); if (!v) return; const c = catOf(x.l); const o = byCat.get(c) || { v: 0, n: 0 }; o.v += v; o.n += 1; byCat.set(c, o); });
         const cats = [...byCat.entries()].sort((a, b) => b[1].v - a[1].v);
         const b = Finance.balances();
         const sumRows = [['現金（目前）', `$${money(b.cash)}`], ['存款（目前）', `$${money(b.deposit)}`], ['總額（目前）', `$${money(b.cash + b.deposit)}`], ['收入', `$${money(inc)}`], ['支出', `$${money(out)}`]];
@@ -7489,16 +7492,16 @@ if (window.bearDesktop) {
       // 只打期間＋花費（11月花費、本月花多少）：該期間各類別支出
       if (!kw) {
         const outs = inP.filter(x => x.l['收支'] !== '收入' && ledAmt(x.l) > 0), byCat = new Map();
-        outs.forEach(x => { const c = x.l['類別'] || '其他'; byCat.set(c, (byCat.get(c) || 0) + ledAmt(x.l)); });
+        outs.forEach(x => { const c = catOf(x.l); byCat.set(c, (byCat.get(c) || 0) + ledAmt(x.l)); });
         const cats = [...byCat.entries()].sort((a, b) => b[1] - a[1]), total = cats.reduce((a, [, v]) => a + v, 0);
         const t = `${p.label} 各類別支出`;
         if (!cats.length) return `${p.label} 沒有支出紀錄`;
         return { blocks: [{ type: 'title', text: t }, { type: 'table', title: t, head: ['類別', '金額'], rows: cats.map(([c, v]) => [c, `$${money(v)}`]), styles: cats.map((_, i) => tint(i)), foot: [['合計', `$${money(total)}（${outs.length} 筆）`]], copyBtn: true }] };
       }
       // 類別名稱（例如 餐飲日用、手續費）查整個類別；其他字查項目、備註裡有這個字的
-      const catNames = new Set(all.map(x => String(x.l['類別'] || '')).filter(Boolean));
+      const catNames = new Set(all.map(x => catOf(x.l)));
       const byCat = catNames.has(kw);
-      const hit = inP.filter(x => x.l['收支'] !== '收入' && ledAmt(x.l) > 0 && (byCat ? x.l['類別'] === kw : (String(x.l['項目'] || '') + ' ' + String(x.l['備註'] || '')).includes(kw)));
+      const hit = inP.filter(x => x.l['收支'] !== '收入' && ledAmt(x.l) > 0 && (byCat ? catOf(x.l) === kw : (String(x.l['項目'] || '') + ' ' + String(x.l['備註'] || '')).includes(kw)));
       const title = `${p.label} ${kw}花費`;
       if (!hit.length) return `${title}：沒有紀錄`;
       const days = [...new Set(hit.map(x => x.k))];
