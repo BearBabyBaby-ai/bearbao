@@ -5553,21 +5553,19 @@ const dateKeyOf = v => (parseDates(v)[0] || '');
 /* 收支：備註「此筆疑似已有手動輸入」的不納入金額 */
 const SUSPECT_NOTE = '此筆疑似已有手動輸入';
 /* 轉現金／轉出到現金（項目寫「轉現金」「轉出到現金」「轉為現金」等）：由存款轉到現金，不算收入或支出 */
-const isCashTransfer = l => /轉(?:出)?(?:到|為|成)?現金/.test(String(l['項目'] || ''));
+const isCashTransfer = l => /轉(?:出)?(?:到|為|成)?現金/.test(String(l['項目'] || '')) || (/^代(?:訂|現金)/.test(String(l['項目'] || '')) && /手續費\s*\d+/.test(String(l['備註'] || '')));
 /* 手續費 15 元（轉現金、現金轉存款） */
 const TRANSFER_FEE = 15;
 const feeOf = l => { const m = String(l['備註'] || '').match(/手續費\s*(\d+)/); return m ? Number(m[1]) : 0; };
-/* 現金轉存款（備註寫手續費）：現金扣金額、算支出（存款只有一個帳戶，不進存款）；手續費含在金額內，另一筆手續費只是分類 → 這筆只算扣掉手續費的金額 */
-const isCashDeposit = l => !isCashTransfer(l) && /現金轉存/.test(String(l['項目'] || '')) && feeOf(l) > 0;
-/* 轉現金另記的手續費（支出 15、類別手續費）：算進支出，存款已在轉現金那筆扣過 */
-const isTransferFee = l => String(l['類別'] || '') === '手續費' && String(l['備註'] || '').trim() === '轉現金手續費';
+/* 存款轉現金、代訂另記的手續費（支出 15、類別手續費）：算進支出，存款已在轉現金／代訂那筆扣過 */
+const isTransferFee = l => String(l['類別'] || '') === '手續費' && /^(?:(?:存款)?轉現金|代\S*)手續費$/.test(String(l['備註'] || '').trim());
 /* 初始剩餘金額：收入、項目寫「…餘額」（例如 2026/10/31 存款餘額）＝下個月 1 日的初始剩餘金額，不算收入，算進下個月的結餘 */
 const isOpening = l => l['收支'] === '收入' && /餘額/.test(String(l['項目'] || ''));
 const openingMonth = l => { const d = dateKeyOf(l['日期']); return d ? addDays(d, 1).slice(0, 7) : ''; };
 const openingOf = m => (Fin.data && Fin.data.ledger || []).filter(l => isOpening(l) && openingMonth(l) === m).reduce((s, l) => s + numOf(l['金額']), 0);
 /* 備註寫「還沒付」「還沒扣款」：不納入（付了把備註拿掉就會算） */
 const isUnpaid = l => /還沒付|還沒扣款/.test(String(l['備註'] || ''));
-const ledAmt = l => String(l['備註'] || '').includes(SUSPECT_NOTE) || isCashTransfer(l) || isUnpaid(l) || isOpening(l) ? 0 : numOf(l['金額']) - (isCashDeposit(l) ? feeOf(l) : 0);
+const ledAmt = l => String(l['備註'] || '').includes(SUSPECT_NOTE) || isCashTransfer(l) || isUnpaid(l) || isOpening(l) ? 0 : numOf(l['金額']);
 // 重要資訊提醒：日期欄位展開成每一天（YYYY/MM/DD）
 // 單日｜民國年（2～3 位數加 1911）｜多個單日（「、」「+」「，」空格分開）｜期間（「-」「至」「到」）｜期間後加「週一、週四」只取那幾個星期
 // 日期後面的 (一) 只是註記；單日後面寫星期不算條件；期間前後顛倒自動對調
@@ -6410,7 +6408,7 @@ const Finance = (() => {
   /* 總餘額：從第一筆紀錄累計到該月底（收入 − 支出） */
   /* 現金／存款：從起始金額開始，只加減起始日期（含）之後的紀錄
      支出：付款方式是現金或空白 → 現金，其他 → 存款；收入：付款方式是現金 → 現金，其他或空白 → 存款
-     轉現金／轉出到現金：存款減少、現金增加（備註有手續費：現金只加扣掉手續費的金額）；現金轉存款：現金支出（手續費含在內） */
+     轉現金／轉出到現金、代訂（備註有手續費）：存款減少、現金增加（備註有手續費：現金只加扣掉手續費的金額） */
   function balances() {
     const st = CFG.balanceStart, k = todayKey();
     let cash = st.cash, deposit = st.deposit;
@@ -6725,7 +6723,7 @@ const Finance = (() => {
       <div><small>最久可兌換</small><b style="font-size:.9rem">${ci.oldest ? `${esc(ci.oldest['期別'])}<br><small>至 ${esc(ci.oldest['領獎截止'])}</small>` : '—'}</b></div><div><small>95 無鉛</small><b>${oil ? `${esc(oil['95無鉛'])} 元` : '—'}</b></div></div>
       <div class="xb-row" style="margin-top:10px"><button type="button" class="xb-btn sm pri" data-fin-act="add">📸 新增發票</button><button type="button" class="xb-btn sm" data-fin-act="ledger">💵 記帳</button><button type="button" class="xb-btn sm" data-fin-act="fuel">⛽ 加油</button></div>`;
   }
-  return { render, renderHome, claimInfo, invoices, ledgerForm, set tab(v) { tab = v; } };
+  return { render, renderHome, claimInfo, invoices, ledgerForm, balances, set tab(v) { tab = v; } };
 })();
 
 
@@ -7443,21 +7441,84 @@ if (window.bearDesktop) {
 
     const FOOD = /早餐|午餐|晚餐|早午餐|消夜|宵夜|點心|飲料|咖啡|奶茶|紅茶|便當|麵|飯|吃|雞排|鹹酥雞|炸物|小吃|冰|甜點|豆花|冰淇淋|雞肉串|炸粿|糕|火鍋|燒烤|海鮮|滷味|餅|粥|湯|漢堡|披薩|酒/;
     const TRAFFIC = /計程車|車票|火車|高鐵|公車|客運|機票|船票|停車|悠遊卡|Icash/i;
+    /* ── 查帳：「查帳」「11月查帳」＝該月現金、存款、總額、收入、支出、各類別支出；「早餐花費」「餐飲日用花多少」「11月 手續費花費」＝明細（日期、金額、店家／備註） ── */
+    const LED_PAL = [['#c2410c', '#ffedd5'], ['#15803d', '#dcfce7'], ['#7c3aed', '#ede9fe'], ['#be123c', '#ffe4e6'], ['#0f766e', '#ccfbf1'], ['#a16207', '#fef3c7'], ['#9d174d', '#fce7f3'], ['#4d7c0f', '#ecfccb'], ['#6b21a8', '#f3e8ff'], ['#b45309', '#fde68a']];
+    // 期間：2026/11/01-2026/11/15、11/01-11/15、2026/11、11月；沒寫＝本月；「全部」＝所有紀錄
+    function ledPeriod(t) {
+      const today = todayKey(), y = today.slice(0, 4);
+      const past = k => (k > today ? `${Number(k.slice(0, 4)) - 1}${k.slice(4)}` : k);
+      let m = t.match(/(?:(\d{4})\s*[\/.年]\s*)?(\d{1,2})\s*[\/月]\s*(\d{1,2})\s*日?\s*(?:-|~|～|–|—|到|至)\s*(?:(?:(\d{4})\s*[\/.年]\s*)?(\d{1,2})\s*[\/月]\s*)?(\d{1,2})\s*日?/);
+      if (m) {
+        let from = `${m[1] || y}/${pad2(m[2])}/${pad2(m[3])}`, to = `${m[4] || m[1] || y}/${pad2(m[5] || m[2])}/${pad2(m[6])}`;
+        if (!m[1]) { from = past(from); to = `${from.slice(0, 4)}${to.slice(4)}`; if (to < from) to = `${Number(from.slice(0, 4)) + 1}${to.slice(4)}`; }
+        return { from, to, label: `${from}－${to.slice(0, 4) === from.slice(0, 4) ? to.slice(5) : to}`, rest: t.replace(m[0], ' ') };
+      }
+      if ((m = t.match(/(?:(\d{4})\s*[\/.年]\s*)?(\d{1,2})\s*月(?!\s*\d)|(\d{4})\s*[\/.]\s*(\d{1,2})(?![\d\/])/))) {
+        const yy = m[1] || m[3], mm = pad2(m[2] || m[4]);
+        let ym = `${yy || y}/${mm}`;
+        if (!yy && ym > today.slice(0, 7)) ym = `${Number(y) - 1}/${mm}`;
+        return { from: `${ym}/01`, to: `${ym}/31`, label: ym, month: ym, rest: t.replace(m[0], ' ') };
+      }
+      if (/全部|所有/.test(t)) return { from: '0000/00/00', to: '9999/99/99', label: '全部', rest: t.replace(/全部|所有/g, ' ') };
+      const ym = today.slice(0, 7);
+      return { from: `${ym}/01`, to: `${ym}/31`, label: `${ym}（本月）`, month: ym, rest: t };
+    }
+    async function ledgerQuery(s) {
+      if (!Fin.ready()) return '財務管理還沒連線，請先到熊寶系統的「財務管理」完成連線';
+      try { await Fin.sync(true); } catch (_) { if (!Fin.data) return '財務資料讀取失敗，請確認網路後再試一次'; }
+      const all = ((Fin.data && Fin.data.ledger) || []).map(l => ({ l, k: dateKeyOf(l['日期']) })).filter(x => x.k);
+      const p = ledPeriod(s);
+      const inP = all.filter(x => x.k >= p.from && x.k <= p.to).sort((a, b) => a.k.localeCompare(b.k) || String(a.l.ID || '').localeCompare(String(b.l.ID || '')));
+      const kw = p.rest.replace(/查帳|花費|花了多少|花多少|多少錢|多少|的/g, ' ').replace(/\s+/g, ' ').trim();
+      const tint = i => { const [deep, light] = LED_PAL[i % LED_PAL.length]; return [[deep, '#ffffff'], [light, '#000000']]; };
+      if (/查帳/.test(s) && !kw) {
+        const outs = inP.filter(x => x.l['收支'] !== '收入'), ins = inP.filter(x => x.l['收支'] === '收入');
+        const out = outs.reduce((a, x) => a + ledAmt(x.l), 0), inc = ins.reduce((a, x) => a + ledAmt(x.l), 0);
+        const byCat = new Map();
+        outs.forEach(x => { const v = ledAmt(x.l); if (!v) return; const c = x.l['類別'] || '其他'; const o = byCat.get(c) || { v: 0, n: 0 }; o.v += v; o.n += 1; byCat.set(c, o); });
+        const cats = [...byCat.entries()].sort((a, b) => b[1].v - a[1].v);
+        const b = Finance.balances();
+        const sumRows = [['現金（目前）', `$${money(b.cash)}`], ['存款（目前）', `$${money(b.deposit)}`], ['總額（目前）', `$${money(b.cash + b.deposit)}`], ['收入', `$${money(inc)}`], ['支出', `$${money(out)}`]];
+        const sumStyles = sumRows.map((_, i) => tint(i));
+        const t1 = `${p.label} 查帳`, t2 = `${p.label} 各類別支出`;
+        const blocks = [{ type: 'title', text: t1 }, { type: 'table', title: t1, head: ['帳目', '金額'], rows: sumRows, styles: sumStyles, copyBtn: true }];
+        if (cats.length) blocks.push({ type: 'title', text: t2 }, { type: 'table', title: t2, head: ['類別', '金額'], rows: cats.map(([c, o]) => [c, `$${money(o.v)}`]), styles: cats.map((_, i) => tint(i)), foot: [['合計', `$${money(out)}（${cats.reduce((a, [, o]) => a + o.n, 0)} 筆）`]], copyBtn: true });
+        else blocks.push({ type: 'title', text: `${p.label} 沒有支出紀錄` });
+        return { blocks };
+      }
+      if (!kw) return '要查哪一項？例如：查帳、11月查帳、早餐花費、餐飲日用花多少、11/01-11/15 手續費花費';
+      // 類別名稱（例如 餐飲日用、手續費）查整個類別；其他字查項目、備註裡有這個字的
+      const catNames = new Set(all.map(x => String(x.l['類別'] || '')).filter(Boolean));
+      const byCat = catNames.has(kw);
+      const hit = inP.filter(x => x.l['收支'] !== '收入' && ledAmt(x.l) > 0 && (byCat ? x.l['類別'] === kw : (String(x.l['項目'] || '') + ' ' + String(x.l['備註'] || '')).includes(kw)));
+      const title = `${p.label} ${kw}花費`;
+      if (!hit.length) return `${title}：沒有紀錄`;
+      const days = [...new Set(hit.map(x => x.k))];
+      const rows = hit.map(x => [x.k, `$${money(ledAmt(x.l))}`, [x.l['項目'], x.l['備註']].map(v => String(v || '').trim()).filter(Boolean).join('・') || '—']);
+      const styles = hit.map(x => { const [k, v] = tint(days.indexOf(x.k)); return [k, v, v]; });
+      const total = hit.reduce((a, x) => a + ledAmt(x.l), 0);
+      return { blocks: [{ type: 'title', text: title }, { type: 'table', title, head: ['日期', '金額', '店家／備註'], rows, styles, foot: [['合計', `$${money(total)}（${hit.length} 筆）`]], copyBtn: true }] };
+    }
     async function ledger(key, item, amount) {
       if (!Fin.ready()) return '財務管理還沒連線，請先到熊寶系統的「財務管理」完成連線';
       if (!Fin.data) { try { await Fin.sync(); } catch (_) { /* 用預設類別 */ } }
       const st = (Fin.data && Fin.data.settings) || {};
       const exp = st.expense || [], inc = st.income || [], pays = st.payments || [];
       item = item.replace(/消夜/g, '宵夜');
-      /* 轉現金1000：轉現金 1015（備註手續費15，存款扣 1015、現金加 1000）＋支出 手續費 15，總額只少 15
-         現金轉存款1000：現金轉存款 1000（備註手續費15，現金扣 1000、算支出）＋手續費 15（含在 1000 內，只做分類） */
-      const toCash = isCashTransfer({ '項目': item }), toDeposit = !toCash && isCashDeposit({ '項目': item, '備註': `手續費${TRANSFER_FEE}` });
-      if (toCash || toDeposit) {
-        const total = toCash ? amount + TRANSFER_FEE : amount;
-        await Fin.call('saveLedger', { item: { '收支': '支出', '日期': key, '金額': String(total), '類別': '其他', '項目': item, '付款方式': toCash ? '' : '現金', '備註': `手續費${TRANSFER_FEE}` } });
-        await Fin.call('saveLedger', { item: { '收支': '支出', '日期': key, '金額': String(TRANSFER_FEE), '類別': '手續費', '項目': '手續費', '付款方式': toCash ? '轉帳' : '現金', '備註': toCash ? '轉現金手續費' : '現金轉存款手續費' } });
+      /* 存款轉現金1000、代訂水族門票 1000、代現金支出 1000：記 1015（備註手續費15，存款扣 1015、現金加 1000）＋支出 手續費 15，總額只少 15 */
+      const save = v => Fin.call('saveLedger', { item: v });
+      if (isCashTransfer({ '項目': item, '備註': `手續費${TRANSFER_FEE}` })) {
+        const total = amount + TRANSFER_FEE;
+        await save({ '收支': '支出', '日期': key, '金額': String(total), '類別': '其他', '項目': item, '付款方式': '', '備註': `手續費${TRANSFER_FEE}` });
+        await save({ '收支': '支出', '日期': key, '金額': String(TRANSFER_FEE), '類別': '手續費', '項目': '手續費', '付款方式': '轉帳', '備註': `${/^代/.test(item) ? item.match(/^代\S*/)[0] : '存款轉現金'}手續費` });
         Fin.sync(true).catch(() => {});
-        return `✅ 已記帳：${key} ${item} ${money(total)} 元（手續費 ${TRANSFER_FEE} 元・${toCash ? `存款扣 ${money(total)} 元、現金加 ${money(amount)} 元` : `現金扣 ${money(total)} 元`}）\n✅ 已記帳：${key} 支出 手續費 ${TRANSFER_FEE} 元（手續費）`;
+        return `✅ 已記帳：${key} ${item} ${money(total)} 元（手續費 ${TRANSFER_FEE} 元・存款扣 ${money(total)} 元、現金加 ${money(amount)} 元）\n✅ 已記帳：${key} 支出 手續費 ${TRANSFER_FEE} 元（手續費）`;
+      }
+      /* 現金轉郵局 1000（轉郵局、現金轉存款）：現金扣 1000、算支出，備註「存郵局985」（扣掉手續費 15） */
+      if (/轉郵局|現金轉存/.test(item)) {
+        await save({ '收支': '支出', '日期': key, '金額': String(amount), '類別': '其他', '項目': item, '付款方式': '現金', '備註': `存郵局${amount - TRANSFER_FEE}` });
+        Fin.sync(true).catch(() => {});
+        return `✅ 已記帳：${key} 支出 ${item} ${money(amount)} 元（現金・存郵局${amount - TRANSFER_FEE}）`;
       }
       /* 類別沿用最近一筆同項目（旅遊期間的旅遊支出類別不沿用） */
       const same = [...((Fin.data && Fin.data.ledger) || [])].reverse().find(l => String(l['項目'] || '').trim() === item && !String(l['類別'] || '').startsWith('旅遊支出'));
@@ -7471,10 +7532,14 @@ if (window.bearDesktop) {
       const cats = type === '收入' ? inc : exp;
       if (!cats.includes(cat)) cat = cats.includes('其他') ? '其他' : (cats[0] || '其他');
       if (!same) pay = type === '支出' && pays.includes('現金') ? '現金' : '';
+      /* 存款直接轉帳出去（項目有「轉帳」）：另記手續費 15；刷卡（項目有「刷卡」）：另記手續費 3%，都從存款扣 */
+      const fee = type !== '支出' ? null : /刷卡/.test(item) ? { pay: '信用卡', amt: Math.round(amount * 0.03), note: '刷卡手續費3%' } : /轉帳/.test(item) ? { pay: '轉帳', amt: TRANSFER_FEE, note: '轉帳手續費' } : null;
+      if (fee) pay = fee.pay;
       const v = { '收支': type, '日期': key, '金額': String(amount), '類別': cat, '項目': item, '付款方式': pay, '備註': '' };
       await Fin.call('saveLedger', { item: v });
+      if (fee && fee.amt > 0) await Fin.call('saveLedger', { item: { '收支': '支出', '日期': key, '金額': String(fee.amt), '類別': '手續費', '項目': '手續費', '付款方式': fee.pay, '備註': fee.note } });
       Fin.sync(true).catch(() => {});
-      return `✅ 已記帳：${key} ${type} ${item} ${money(amount)} 元（${[cat, pay].filter(Boolean).join('・')}）`;
+      return `✅ 已記帳：${key} ${type} ${item} ${money(amount)} 元（${[cat, pay].filter(Boolean).join('・')}）` + (fee && fee.amt > 0 ? `\n✅ 已記帳：${key} 支出 手續費 ${money(fee.amt)} 元（${fee.note}・存款共扣 ${money(amount + fee.amt)} 元）` : '');
     }
 
 
@@ -8339,6 +8404,8 @@ if (window.bearDesktop) {
       const s = plain(String(text || '').replace(/\s+/g, ' ').trim());
       if (!s) return help;
       try {
+        // 查帳、某項花費（熊寶系統、熊寶桌寵都能查）
+        if (/查帳|花費$|花了多少$|花多少$|花多少錢$/.test(s)) return await ledgerQuery(s);
         // 查機位：「12/02-12/04 台北>澎湖 4位」「11/28 松山 2人 機位」（台灣本島 → 澎湖；只查航空公司官網）
         const seatRoute = /(?:台北|臺北|松山|台中|臺中|嘉義|台南|臺南|高雄)\s*[>＞→\-－~～到至]\s*澎湖/.test(s);
         const seatShort = /\d{1,2}\s*[\/／月]\s*\d{1,2}/.test(s) && /(?:台北|臺北|松山|台中|臺中|嘉義|台南|臺南|高雄)/.test(s) && /\d\s*(?:人|位)/.test(s);   // 「12/02-12/04 台北 4位」
