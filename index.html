@@ -5023,7 +5023,7 @@ const Lantern = (() => {
     return e > s ? (s <= n && n < e) : (n >= s || n < e);
   }
   // 熊寶工作中表格：每項一行，前面標日期時間；指定某天時那天沒有的標「非本日」，現在進行中的標「進行中」
-  const contentLines = (d, day) => items(d).map(it => it.text + (day && !itemOn(d, it, day) ? '（非本日）' : itemLive(d, it) ? '（進行中）' : '')).join('\n');
+  const contentLines = (d, day) => items(d).map(it => [itemWhen(d, it), itemTitle(it), itemTime(d, it)].filter(Boolean).join(' ') + (day && !itemOn(d, it, day) ? '（非本日）' : itemLive(d, it) ? '（進行中）' : '')).join('\n');
   // 網頁：卡片、詳細資訊的單一細項
   /* 活動狀態（只看日期）：已結束不顯示；今天是活動日＝進行中（有期間寫「進行中・至 MM/DD」）；否則看下一個活動日：明天開始／後天開始／N 天後開始 */
   const itemDays = (d, it) => {
@@ -5074,7 +5074,7 @@ const Lantern = (() => {
   document.addEventListener('click', e => { const a = e.target.closest('[data-ln-act]'); if (a) { e.preventDefault(); e.stopPropagation(); openAct(a.dataset.lnAct); } }, true);
 
   // 活動名稱：元宵主題；沒有主題就用活動內容細項名稱（不含日期時間）。比對用的鍵去掉空白、全半形差異
-  const actName = d => clean(d.lantern.theme) || items(d).map(it => it.name).filter(Boolean).join('、') || '元宵活動';
+  const actName = d => clean(d.lantern.theme) || [...new Set(items(d).map(it => itemTitle(it)).filter(Boolean))].join('、') || '元宵活動';
   const actKey = name => String(name || '').normalize('NFKC').replace(/\s+/g, '').replace(/[－–—~～]/g, '-');
   const inRange = (d, key) => { const r = period(d); return Boolean(r) && r.start <= key && key <= r.end; };
   
@@ -5284,7 +5284,7 @@ Output the reconstructed image ONLY. No textual explanation required.
   $('evLanternMode').addEventListener('click', e => { const b = e.target.closest('[data-ln-export]'); if (b && !b.disabled) exportTxt(b.dataset.lnExport); });
   // 詳細資訊用：元宵資訊頁有選日期時，那天沒有的細項標「非本日」
   const filterDay = () => (mode === 'lantern' && dateSel.value) || '';
-  return { render, setMode, get mode() { return mode; }, temples, dateRange, period, periodText, actName, actKey, items, itemOn, itemLive, itemHtml, contentLines, filterDay, buildTxt, publishText };
+  return { render, setMode, get mode() { return mode; }, temples, dateRange, period, periodText, actName, actKey, items, itemOn, itemLive, itemHtml, itemTitle, itemDays, itemTime, contentLines, filterDay, buildTxt, publishText };
 })();
 
 
@@ -7155,7 +7155,7 @@ if (typeof Lantern !== 'undefined') Lantern.render();
 const TempleInfo = (() => {
   const row = (k, v) => v ? `<div class="tp-row"><span>${k}</span><b>${v}</b></div>` : '';
   const rowAll = (k, v) => `<div class="tp-row"><span>${k}</span><b>${v || '—'}</b></div>`;   
-  function open(d) {
+  function build(d) {
     const L = d.lantern || {};
     const src = imageUrl(d.image);
     // 元宵活動內容：有日期或時間的一項一行；沒有日期、時間的排在同一行（寬度不夠才換行）
@@ -7172,7 +7172,7 @@ const TempleInfo = (() => {
       });
       lnHtml = parts.length ? `<div class="tp-ln">${parts.map(p => Array.isArray(p) ? `<div class="tp-ln-row">${p.join('')}</div>` : p).join('')}</div>` : '';
     }
-    const html = `<div class="tp">
+    return `<div class="tp">
       ${src ? `<img class="tp-pic" src="${esc(src)}" alt="${esc(d.name)}" referrerpolicy="no-referrer">` : ''}
       <span class="tp-tag">廟宇</span>
       <h2 class="tp-name">${esc(d.name)}</h2>
@@ -7190,8 +7190,12 @@ const TempleInfo = (() => {
       ${d.legend ? `<div class="tp-sec"><h4>📜 傳說</h4><p class="tp-text">${richText(d.legend)}</p></div>` : ''}
       <a class="tp-go" href="${esc(getTargetUrl(d))}" target="_blank" rel="noopener noreferrer">開啟 Google 地圖</a>
     </div>`;
-    Modal.open('廟宇資訊', html);
   }
+  function open(d) { Modal.open('廟宇資訊', build(d)); }
+  /* 熊寶工作中點表格裡的廟宇：用同一個廟宇資訊視窗，蓋在對話框上面 */
+  const byKey = key => allData.find(x => keyOf(x) === key) || (typeof Lantern !== 'undefined' ? Lantern.temples().find(x => keyOf(x) === key) : null);
+  function openKey(key) { const d = byKey(key); if (!d) return false; open(d); const m = document.querySelector('.xb-modal'); if (m) m.style.zIndex = 9100; return true; }
+  function htmlOf(key) { const d = byKey(key); return d ? build(d) : ''; }
   document.addEventListener('click', e => {
     const card = e.target.closest('#lnList .ln-card');
     if (!card || e.target.closest('a, button, .js-zoom-any')) return;
@@ -7199,8 +7203,9 @@ const TempleInfo = (() => {
     const d = key && allData.find(x => keyOf(x) === key);
     if (d) open(d);
   });
-  return { open };
+  return { open, openKey, htmlOf };
 })();
+window.TempleInfo = TempleInfo;
 
 
 /* 航班：更新倒數放在「顯示較早班次」右側 */
@@ -7960,6 +7965,18 @@ if (window.bearDesktop) {
       return { blocks, files: [{ label: '發表用TXT', name: '元宵路線推薦.txt', content: info.map(pubText).join(SEP) }] };
     }
 
+    async function lnOp(p) {
+      const all = (await places()) || [], pool = Lantern.temples();
+      const find = (n, v) => pool.find(x => x.name === n && (x.village || '') === (v || '')) || all.find(x => x.type === '廟宇' && x.name === n && (x.village || '') === (v || ''));
+      if (p.op === 'pub') return { pub: (p.list || []).map(x => find(x.name, x.vil)).filter(d => d && d.lantern).map(d => noFull(Lantern.publishText(d)) + SEP).join('') };
+      const d = find(p.name, p.vil);
+      if (!d) return '讀不到這間廟的資訊，請再試一次';
+      const L = d.lantern, has = x => clean(x[1] || '');
+      const temple = [['區域', [d.region, d.village].filter(Boolean).join('-')], ['廟名', d.name], ['主祀', d.deity], ['地址', d.address], ['電話', d.phone], ['廟宇史蹟', d.history], ['傳說', d.legend]].filter(has);
+      const ln = L ? [['元宵主題', L.theme], ['元宵特色', L.feature], ['元宵活動日期', Lantern.periodText(d)], ['元宵活動時間', L.time], ['元宵活動內容', Lantern.contentLines(d)], ['參加政府單位活動', L.gov]].filter(has) : [];
+      return { lanternInfo: { name: d.name, pic: placePic(d, 800), temple, lantern: ln, pub: L ? noFull(Lantern.publishText(d)) : '' } };
+    }
+
     async function lantern(r) {
       const all = await places();
       if (!all) return '元宵資料讀取失敗，請確認網路後再試一次';
@@ -7977,40 +7994,10 @@ if (window.bearDesktop) {
       try { if (typeof Cal !== 'undefined') { if (Cal.load) await Cal.load(); acts = Cal.all().filter(it => it.cat === '元宵活動' && it.end >= todayKey() && inYear(it.start) && (r.from ? (it.start <= r.to && r.from <= it.end) : (!r.date || (it.start <= r.date && r.date <= it.end))) && (!r.name || r.name.every(w => plainText(it.name).includes(w)))); } } catch (_) { /* 沒有活動資料 */ }
       const area = (r.regions.length ? r.regions.map(x => x.slice(0, 2)).join('、') : '澎湖') + (r.from ? ` ${md(r.from)}–${md(r.to)}` : r.date ? ` ${r.date}` : r.year ? ` ${r.year}` : '');
       if (!list.length && !acts.length) return `${area} 目前沒有元宵活動資料`;
-      // 元宵資訊一律用表格呈現：活動總表（活動、日期、時間、參加廟宇）＋廟宇表格（左邊區域合併、每區一色）
-      const blocks = [{ type: 'title', text: `${area} 元宵活動` }];
-      // 同一個活動只列一列（不同廟宇日期不同時，日期寫成最早到最晚）；沒有時間就不放時間欄
-      // 相同活動名稱合併成一列（廟宇和活動列表裡同名的活動也合併）
-      const groups = new Map();
-      const groupOf = name => { const k = Lantern.actKey(name); if (!groups.has(k)) groups.set(k, { name, spans: [], times: new Set(), list: [], places: new Set() }); return groups.get(k); };
-      list.forEach(d => {
-        const L = d.lantern, g = groupOf(Lantern.actName(d)), r2 = Lantern.period(d);
-        if (r2) g.spans.push(r2); else if (L.dates) g.spans.push({ start: L.dates, end: L.dates });
-        if (valid(L.time)) g.times.add(L.time);
-        if (!g.list.includes(d)) g.list.push(d);
-      });
-      acts.forEach(it => {
-        const g = groupOf(plainText(it.name));
-        g.spans.push({ start: it.start, end: it.end });
-        if (valid(it.time)) g.times.add(it.time);
-        if (valid(it.place)) g.places.add(it.place);
-      });
-      const spanText = sp => { if (!sp.length) return '—'; const a = sp.map(x => x.start).sort()[0], z = sp.map(x => x.end).sort().pop(); return a === z ? a : `${a}－${z.slice(0, 4) === a.slice(0, 4) ? z.slice(5) : z}`; };
-      const actRows = [];
-      groups.forEach(g => {
-        const byReg = new Map();
-        g.list.forEach(d => byReg.set(d.region || '其他', (byReg.get(d.region || '其他') || 0) + 1));
-        const who = [g.list.length ? `${g.list.length} 間（${[...byReg].map(([k, n]) => `${k} ${n}`).join('、')}）` : '', g.places.size ? `地點：${[...g.places].join('、')}` : ''].filter(Boolean).join('\n');
-        actRows.push([g.name, spanText(g.spans), [...g.times].join('、'), who || '—']);
-      });
-      const hasTime = actRows.some(r => r[2]);
-      if (actRows.length) blocks.push({ type: 'table', title: `${area} 元宵活動`, head: hasTime ? ['活動', '日期', '時間', '參加廟宇'] : ['活動', '日期', '參加廟宇'], rows: actRows.map(r => hasTime ? r.map((v, i) => i === 2 && !v ? '—' : v) : [r[0], r[1], r[3]]), copyBtn: true });
-      const cell = v => valid(v) ? String(v) : '—';
-      if (list.length) blocks.push({ type: 'table', title: `${area} 元宵活動廟宇`, head: ['區域', '廟宇名稱', '主祀', '元宵日期', '元宵活動', '配合單位', '地址'], merge: true, copyBtn: true,
-        rows: list.map(d => [[d.region, d.village].filter(Boolean).join('-') || '—', cell(d.name), cell(d.deity), cell(Lantern.periodText(d)), cell(Lantern.contentLines(d, r.date) || d.lantern.theme), cell(d.lantern.gov), cell(d.address)]) });
-      // 一鍵複製：整個結果，照發布用 TXT 的格式
-      const items = list.map(d => noFull(Lantern.publishText(d)));
-      return { blocks, copy: items.length ? `${blocks[0].text}\n\n` + items.map(t => t + SEP).join('') : '' };
+      if (!list.length) return `${area} 目前沒有元宵活動資料`;
+      // 元宵資訊：廟宇列表（區域(鄉市)-區域(村里)、廟名、主祀、修改），點其他格看廟宇資訊與元宵活動資訊
+      return { lanternList: { title: `${area} 元宵活動`, rows: list.map(d => ({ town: d.region || '', vil: d.village || '', name: d.name, deity: d.deity || '' })),
+        pub: `${area} 元宵活動\n\n` + list.map(d => noFull(Lantern.publishText(d)) + SEP).join('') } };
     }
 
     /* ── 航班：機場航班頁同一份資料；點一下用 Flightradar24 查詢 ── */
@@ -8259,6 +8246,14 @@ if (window.bearDesktop) {
     async function run(text, opts = {}) {
       const raw = String(text || '');
       if (raw.startsWith('\u0001uba ')) { try { return await uba(JSON.parse(raw.slice(5))); } catch (_) { return { uba: { error: '查詢失敗' } }; } }
+      if (raw.startsWith('\u0001ln ')) { try { return await lnOp(JSON.parse(raw.slice(4))); } catch (_) { return '讀不到這間廟的資訊，請再試一次'; } }
+      if (raw.startsWith('\u0001tp ')) {
+        try {
+          const key = JSON.parse(raw.slice(4)).key, html = TempleInfo.htmlOf(key);
+          const css = [...document.styleSheets].flatMap(sh => { try { return [...sh.cssRules]; } catch (_) { return []; } }).filter(r => r.selectorText && /\.tp|\.ln-/.test(r.selectorText)).map(r => r.cssText).join('\n');
+          return { tp: html, css };
+        } catch (_) { return { tp: '' }; }
+      }
       if (raw.startsWith('\u0001dm ')) { try { return await dmOp(JSON.parse(raw.slice(4))); } catch (_) { return { dm: { error: '處理失敗' } }; } }
       const QO = !!(opts && opts.query);
       const help = QO ? HELP.replace('\n11/14 宵夜 111', '') : HELP;

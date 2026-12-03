@@ -364,6 +364,8 @@
 
   // 熊寶系統的回覆：純文字，或是 { blocks, files }
   function show(reply) {
+    if (reply && reply.lanternList) return DM.lnList(reply.lanternList);
+    if (reply && reply.lanternInfo) return DM.lnInfo(reply.lanternInfo);
     if (typeof reply === 'string' || !reply || !Array.isArray(reply.blocks)) return add(String(reply || '熊寶系統沒有回覆，請再試一次'), 'bear');
     const d = bubble('bear rich');
     for (const b of reply.blocks) {
@@ -742,10 +744,11 @@
       .dm-t td.k{color:#fff}
       .dm-t tr.lx td.k{background:#c2410c}.dm-t tr.lx td{background:#ffedd5}.dm-t tr.lx td.k{background:#c2410c}
       .dm-t tr.gv td.k{background:#6d28d9}.dm-t tr.gv td{background:#ede9fe}.dm-t tr.gv td.k{background:#6d28d9}
+      .dm-t tr.tp td.k{background:#57534e}.dm-t tr.tp td{background:#f5f5f4;vertical-align:top}.dm-t tr.tp td.k{background:#57534e}
       .dm-t tr.ch td.o,.dm-t tr.ch td.n{outline:2px solid #b91c1c;outline-offset:-2px}
       .dm-t td.o{white-space:pre-wrap;vertical-align:top}.dm-t tr.lx td,.dm-t tr.gv td{vertical-align:top}
       .dm-t textarea{width:100%;box-sizing:border-box;border:1px solid #d6d3d1;border-radius:4px;font:inherit;font-size:12px;padding:3px 4px;resize:vertical;min-height:26px;color:#1f2937;background:#fff}
-      .dm-b{display:inline-block;background:#b91c1c;color:#fff;border:1px solid #991b1b;border-radius:6px;padding:4px 12px;font:inherit;font-size:12px;cursor:pointer}
+      .dm-b{display:inline-block;white-space:nowrap;background:#b91c1c;color:#fff;border:1px solid #991b1b;border-radius:6px;padding:4px 12px;font:inherit;font-size:12px;cursor:pointer}
       .dm-b:disabled{opacity:.5;cursor:default}
       .dm-ok{font-size:12px;color:#166534;margin-top:4px}.dm-err{font-size:12px;color:#b91c1c;margin-top:4px}
       .dm-row{display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap}
@@ -884,8 +887,65 @@
       try { await load(); } catch (_) { return false; }
       const rows = byName(q);
       if (!rows.length) return false;
-      list(rows);
+      lnList({ title: q, rows: rows.map(t => ({ town: t.town, vil: t.vil, name: t.name, deity: t.deity })) });
       return true;
+    }
+    /* 元宵／廟宇列表：區域(鄉市)-區域(村里)、廟名、主祀、修改；按修改出現修改區塊，點其他格看廟宇資訊＋元宵活動資訊 */
+    const area = t => [t.town, t.vil].filter(Boolean).join('-');
+    function btnRow(d, img, pubOf, name) {
+      const row = document.createElement('div'); row.className = 'files';
+      const b1 = document.createElement('button'); b1.type = 'button'; b1.textContent = '一鍵複製內容轉圖片';
+      b1.addEventListener('click', () => img().toBlob(async blob => {
+        if (!blob) return;
+        try { await window.desk.copyImage(new Uint8Array(await blob.arrayBuffer())); b1.textContent = '✅ 已複製成圖片'; } catch (_) { b1.textContent = '⚠️ 圖片複製失敗'; }
+        setTimeout(() => { b1.textContent = '一鍵複製內容轉圖片'; }, 2500);
+      }, 'image/png'));
+      const b2 = document.createElement('button'); b2.type = 'button'; b2.textContent = '輸出發表用文字';
+      b2.addEventListener('click', async () => {
+        const text = await pubOf();
+        if (!text) { b2.textContent = '沒有元宵活動可發表'; setTimeout(() => { b2.textContent = '輸出發表用文字'; }, 2500); return; }
+        saveFile(b2, String(name).replace(/[\\/:*?"<>|\s]+/g, '_') + '_發表用文字.txt', txtData(text));
+      });
+      row.append(b1, b2); d.appendChild(row);
+    }
+    const stack = cvs => { const w = Math.max(...cvs.map(c => c.width)), h = cvs.reduce((n, c) => n + c.height, 0), c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h); let y = 0; cvs.forEach(x => { g.drawImage(x, 0, y); y += x.height; }); return c; };
+    function lnList(data) {
+      const rows = data.rows || [];
+      const d = bubble('bear rich dm-wide');
+      d.innerHTML = `<div class="b-title">${esc(data.title)}</div><table class="dm-t"><colgroup><col style="width:33%"><col style="width:27%"><col style="width:21%"><col style="width:19%"></colgroup>
+        <tr><th>區域(鄉市)-區域(村里)</th><th>廟名</th><th>主祀</th><th>修改</th></tr>${rows.map((t, i) => {
+          const c = TOWN[t.town] || ['#57534e', '#f5f5f4'];
+          return `<tr data-r="${i}" style="cursor:pointer"><td class="k" style="background:${c[0]}">${esc(area(t))}</td><td style="background:${c[1]}">${esc(t.name)}</td><td style="background:${c[1]}">${esc(t.deity)}</td><td style="background:${c[1]}"><button type="button" class="dm-b" data-e="${i}">修改</button></td></tr>`;
+        }).join('')}</table>`;
+      d.querySelectorAll('tr[data-r]').forEach(tr => tr.addEventListener('click', async e => {
+        const t = rows[+tr.dataset.r];
+        if (e.target.closest('[data-e]')) {
+          try { await load(); } catch (err) { add(err.message, 'bear'); return; }
+          const full = all().find(x => x.name === t.name && x.vil === t.vil);
+          if (full) compare(full); else add('讀不到這間廟的資料，請再試一次', 'bear');
+          return;
+        }
+        const wait = add('熊寶處理中…', 'bear wait');
+        let r = null; try { r = await window.desk.ask('\u0001ln ' + JSON.stringify({ op: 'info', name: t.name, vil: t.vil })); } catch (_) { r = null; }
+        wait.remove();
+        if (r && r.lanternInfo) lnInfo(r.lanternInfo); else add(typeof r === 'string' ? r : '讀不到這間廟的資訊，請再試一次', 'bear');
+      }));
+      btnRow(d, () => tableCanvas({ head: ['區域(鄉市)-區域(村里)', '廟名', '主祀'], rows: rows.map(t => [area(t), t.name, t.deity]) }, data.title),
+        async () => {
+          if (data.pub) return data.pub;
+          let r = null; try { r = await window.desk.ask('\u0001ln ' + JSON.stringify({ op: 'pub', list: rows.map(t => ({ name: t.name, vil: t.vil })) })); } catch (_) { r = null; }
+          return r && r.pub ? `${data.title}\n\n${r.pub}` : '';
+        }, data.title);
+      scroll();
+    }
+    function lnInfo(x) {
+      const d = bubble('bear rich dm-wide');
+      const tbl = (rows, cls) => `<table class="dm-t"><colgroup><col style="width:28%"><col style="width:72%"></colgroup>${rows.map(([k, v]) => `<tr class="${typeof cls === 'function' ? cls(k) : cls}"><td class="k">${esc(k)}</td><td style="white-space:pre-wrap">${esc(v)}</td></tr>`).join('')}</table>`;
+      d.innerHTML = `${x.pic ? `<img class="b-img" src="${esc(x.pic)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<div class="b-title">${esc(x.name)}</div>
+        <div class="b-head">廟宇資訊</div>${tbl(x.temple, 'tp')}${x.lantern.length ? `<div class="b-head">元宵活動資訊</div>${tbl(x.lantern, k => k === '參加政府單位活動' ? 'gv' : 'lx')}` : ''}`;
+      const img = () => stack([tableCanvas({ head: ['廟宇資訊', ''], rows: x.temple }, x.name), ...(x.lantern.length ? [tableCanvas({ head: ['元宵活動資訊', ''], rows: x.lantern }, '')] : [])]);
+      btnRow(d, img, async () => x.pub, x.name);
+      scroll();
     }
     /* 圖片：縮到 1600px 內轉 JPEG，判讀後找廟名；找到一間直接出對照表，多間先列表，找不到請輸入廟名 */
     function shrink(file) {
@@ -930,7 +990,7 @@
     document.addEventListener('dragover', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
     document.addEventListener('drop', e => { const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) { e.preventDefault(); image(f); } });
     document.addEventListener('paste', e => { const it = [...((e.clipboardData && e.clipboardData.items) || [])].find(x => /^image\//.test(x.type)); if (it) { e.preventDefault(); image(it.getAsFile()); } });
-    return { text };
+    return { text, lnList, lnInfo };
   })();
 
   form.addEventListener('submit', async e => {
