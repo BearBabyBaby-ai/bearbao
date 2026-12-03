@@ -8221,7 +8221,7 @@ if (window.bearDesktop) {
 
     /* DM 判讀更新（熊寶桌寵、熊寶系統小熊寶、熊寶總控系統小熊寶共用）：讀廟宇全部欄位、判讀 DM、寫入
        更新連線網址寫在 DM_API；密碼只放在記憶體，關掉就要重新輸入 */
-    const DM_API = '';
+    const DM_API = 'https://script.google.com/macros/s/AKfycbzLEj2hpjfuIrFtTjWtbCq_Gyc01NBMdOGKH2w2JOuoekQLbPQyOWvS-GvzOVM2Eenghw/exec';
     let dmApi = DM_API, dmPass = '';
     async function dmCall(action, payload, ms) {
       if (!dmApi) { const e = new Error('更新連線尚未設定'); e.setup = true; throw e; }
