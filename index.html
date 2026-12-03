@@ -7844,15 +7844,64 @@ if (window.bearDesktop) {
     /* ── 2027澎湖元宵 路線推薦：路線站序與元宵APP（Lantern Festival）同一份 ── */
     const LANTERN_SITE = 'https://bearbabybaby-ai.github.io/Lantern-Festival/';
     const LANTERN_ROUTE_KEYS = [['north', /北環/], ['east', /湖西東環|東環|湖西/], ['south', /澎南南環|南環|澎南/], ['city', /馬公市區|市區/], ['suburb', /馬公郊區|郊區/]];
+    // 元宵APP最後一版寫有完整站序的路線檔（試算表「元宵路線」讀不到站點時才用）
+    const LANTERN_ROUTE_PIN = 'https://raw.githubusercontent.com/BearBabyBaby-ai/lantern-festival/189b7061a14c25285874b409b0b1525dddb73a37/data.js';
     let lanternRouteData = null;
-    async function lanternRouteSet() {
-      if (lanternRouteData) return lanternRouteData;
-      const res = await fetch(LANTERN_SITE + 'data.js', { cache: 'no-store' });
+    async function lanternRouteJs(url) {
+      const res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) throw new Error(res.status);
       const js = await res.text();
       const routes = JSON.parse(js.match(/const ROUTES = (\[[\s\S]*?\]);\n/)[1]);
       const extra = JSON.parse((js.match(/const EXTRA_TEMPLES = (\[[\s\S]*?\]);/) || [, '[]'])[1]);
-      return (lanternRouteData = { routes, extra });
+      return { routes, extra };
+    }
+    const lnStops = routes => routes.reduce((a, r) => a + (r.secs || []).reduce((b, sec) => b + (sec.stops || []).length, 0), 0);
+    // 試算表「元宵路線」→ 每條路線的段落與站點（與元宵APP同一規則：依順序排；轉彎點、折返點只當路線點，不列站）
+    function lanternSheetSecs(routes, rows) {
+      const num = v => { const m = String(v ?? '').match(/-?\d+(\.\d+)?/); return m ? Number(m[0]) : null; };
+      const pad2 = n => String(n).padStart(2, '0');
+      const col = (x, ...ks) => { for (const k of ks) { const v = clean(x[k]); if (v) return v; } return ''; };
+      routes.forEach(r => {
+        const list = rows.filter(x => { const v = col(x, '路線'); return v === r.name || v.split(/[｜|]/)[0] === r.name; })
+          .map((x, k) => ({ x, o: num(col(x, '順序', '當日順序')) ?? 1e6 + k })).sort((a, b) => a.o - b.o).map(y => y.x);
+        const secs = [], feat = [], walk = [];
+        list.forEach(x => {
+          const type = col(x, '類型'), name = col(x, '名稱', '點位'), raw = col(x, '原表名稱'), vil = col(x, '區域(村里)'), n0 = col(x, '站號');
+          if (!name && !raw) return;
+          const title = col(x, '段落') || (secs.length ? secs[secs.length - 1].title : '');
+          let sec = secs[secs.length - 1];
+          if (!sec || sec.title !== title) secs.push(sec = { title, stops: [] });
+          const n = /^\d+$/.test(n0) ? Number(n0) : null, s = { name: name || raw, n };
+          if (type === '廟宇') s.tk = `${raw || name}@${vil}`;
+          else if (type === '景點') s.sk = `${raw || name}@${vil}`;
+          s.lat = num(x.Latitude); s.lng = num(x.Longitude);
+          const url = col(x, '網址', '地圖網址'); if (url) s.url = url;
+          if (type === '轉彎點' || type === '折返點') s.wp = type;
+          if (n == null && type === '廟宇') s.extra = true;
+          if (n != null && col(x, '精選') === '是') feat.push(n);
+          if (n != null && col(x, '步行') === '是') walk.push(n);
+          sec.stops.push(s);
+        });
+        r.secs = secs; r.feat = feat;
+        r.walk = walk.length ? `${pad2(Math.min(...walk))}–${pad2(Math.max(...walk))}` : '';
+      });
+      return routes;
+    }
+    async function lanternRouteSet() {
+      if (lanternRouteData) return lanternRouteData;
+      const base = await lanternRouteJs(LANTERN_SITE + 'data.js');
+      // 1. 試算表「元宵路線」有站點就用試算表
+      try {
+        const rows = await loadSheetRows(HUB_ID, { sheet: '元宵路線' });
+        const routes = lanternSheetSecs(base.routes.map(r => ({ ...r, secs: [] })), rows);
+        if (routes.every(r => r.secs.some(sec => sec.stops.some(s => !s.wp)))) return (lanternRouteData = { routes, extra: [], auto: true });
+      } catch (_) {}
+      // 2. 元宵APP路線檔本身有站序就用
+      if (lnStops(base.routes)) return (lanternRouteData = base);
+      // 3. 都沒有：用最後一版寫有完整站序的路線檔
+      const pin = await lanternRouteJs(LANTERN_ROUTE_PIN);
+      pin.routes.forEach(r => { const now = base.routes.find(b => b.key === r.key); if (now) Object.assign(r, { name: now.name, theme: now.theme }); });
+      return (lanternRouteData = pin);
     }
     async function lanternRoutes(keys) {
       let set;
@@ -7870,20 +7919,47 @@ if (window.bearDesktop) {
       const spanOf = list => { const gs = list.map(d => d && d.lantern && Lantern.period(d)).filter(Boolean); if (!gs.length) return []; const a = gs.map(g => g.start).sort()[0], z = gs.map(g => g.end).sort().pop(); return [a === z ? a : `${a}－${z.slice(5)}`]; };
       const datesOf = d => { const g = d && d.lantern && Lantern.period(d); return g ? (g.start === g.end ? g.start : `${g.start}－${g.end.slice(5)}`) : ''; };
       // 每條路線：完整站序（新增廟宇不編號，標「廟」）、活動廟宇
+      // 試算表路線：有元宵活動、但不在任何路線上的廟宇，自動排進最順路的路線與位置（多繞 3 公里內；不編號，標「廟」）
+      const ptOf = st => {
+        const d = st.tk ? T.get(st.tk) : null, la = d ? Number(clean((d.raw || {}).Latitude)) : st.lat, ln = d ? Number(clean((d.raw || {}).Longitude)) : st.lng;
+        return la && ln ? [Number(la), Number(ln)] : null;
+      };
+      const hav = (a, b) => { const R = 6371000, t = Math.PI / 180, dLat = (b[0] - a[0]) * t, dLng = (b[1] - a[1]) * t; const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * t) * Math.cos(b[0] * t) * Math.sin(dLng / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
+      const plan = {};
+      if (set.auto) {
+        const onRoute = new Set(set.routes.flatMap(r => r.secs.flatMap(sec => sec.stops.map(s => s.tk).filter(Boolean))));
+        const geo = set.routes.map(r => ({ r, pts: r.secs.flatMap((sec, si) => sec.stops.map((s, i) => ({ si, i, p: ptOf(s) }))).filter(x => x.p) }));
+        T.forEach((d, tk) => {
+          if (onRoute.has(tk) || !d.lantern) return;
+          const q = [Number(clean((d.raw || {}).Latitude)), Number(clean((d.raw || {}).Longitude))];
+          if (!q[0] || !q[1]) return;
+          let best = null;
+          geo.forEach(({ r, pts }) => { for (let k = 0; k < pts.length - 1; k++) { const cost = hav(pts[k].p, q) + hav(q, pts[k + 1].p) - hav(pts[k].p, pts[k + 1].p); if (!best || cost < best.cost) best = { cost, r: r.key, at: pts[k] }; } });
+          if (best && best.cost <= 3000) (plan[best.r] = plan[best.r] || []).push({ ...best, d });
+        });
+      }
       const info = routes.map(r => {
-        const total = r.secs.reduce((a, sec) => a + sec.stops.length, 0);
-        const secs = r.secs.map(sec => {
+        // 轉彎點、折返點不列站；試算表路線：沒有元宵活動的廟宇從路線拿掉（與元宵APP相同）
+        const keep = st => !st.wp && !(set.auto && st.tk && !(T.get(st.tk) || {}).lantern);
+        const total = r.secs.reduce((a, sec) => a + sec.stops.filter(st => keep(st) && st.n).length, 0);
+        const last = Math.max(0, ...r.secs.flatMap(sec => sec.stops.filter(st => !st.wp).map(st => st.n || 0)));
+        const secs = r.secs.map((sec, si) => {
           const list = [];
-          sec.stops.forEach(st => {
-            list.push({ label: no(st.n), name: st.name + (st.n === 1 ? '（起點）' : st.n === total ? '（終點）' : ''), raw: st.name, d: st.tk ? T.get(st.tk) : null, n: st.n, lat: st.lat, lng: st.lng, url: st.url || '' });
-            set.extra.filter(x => x.route === r.key && x.after === st.name).forEach(x => list.push({ label: '廟', name: x.label || x.name, raw: x.label || x.name, d: byName(x.name), n: 0 }));
+          sec.stops.forEach((st, i) => {
+            if (keep(st)) {
+              const d = st.tk ? T.get(st.tk) : null;
+              const label = st.n ? no(st.n) : '廟';
+              list.push({ label, name: st.name + (st.n === 1 ? '（起點）' : st.n && st.n === last ? '（終點）' : ''), raw: st.name, d, n: st.n || 0, lat: st.lat, lng: st.lng, url: st.url || '' });
+            }
+            (plan[r.key] || []).filter(a => a.at.si === si && a.at.i === i).forEach(a => list.push({ label: '廟', name: a.d.name, raw: a.d.name, d: a.d, n: 0 }));
+            if (!st.wp) set.extra.filter(x => x.route === r.key && x.after === st.name).forEach(x => list.push({ label: '廟', name: x.label || x.name, raw: x.label || x.name, d: byName(x.name), n: 0 }));
           });
           return { title: sec.title, list };
-        });
+        }).filter(sec => sec.list.length);
         const temples = [];
         secs.forEach(sec => sec.list.forEach(it => { const d = it.d; if (d && d.lantern && !temples.some(x => x.d === d)) temples.push({ it, d }); }));
         const dates = spanOf(temples.map(x => x.d));
-        return { r, total, secs, temples, dates };
+        return { r, total, last, secs, temples, dates };
       });
       const allDates = spanOf(info.flatMap(x => x.temples.map(t => t.d)));
       const row = ({ it, d }) => [it.label, it.raw, [d.region, d.village].filter(Boolean).join('／'), d.deity || '', datesOf(d), Lantern.contentLines(d) || '', d.lantern.gov || '', d.address || ''];
@@ -7905,7 +7981,7 @@ if (window.bearDesktop) {
       const dayText = span => { const m = String(span || '').match(/^(\d{4})\/(\d{2})\/(\d{2})(?:－(\d{2})\/(\d{2}))?$/); if (!m) return span || ''; const one = `${m[1]} 年 ${Number(m[2])} 月 ${Number(m[3])} 日`; return m[4] ? `${one}－${m[4] === m[2] ? '' : Number(m[4]) + ' 月 '}${Number(m[5])} 日` : one; };
       const pubText = x => {
         const all = x.secs.flatMap(sec => sec.list);
-        const feat = all.filter(it => it.n && x.r.feat.includes(it.n));
+        const feat = all.filter(it => it.n && (x.r.feat || []).includes(it.n));
         // 同一間廟宇出現兩次（起點＝終點）合併成 01/18
         const act = x.temples.map(({ it, d }) => `${all.filter(o => o.d === d).map(o => o.label).join('/')} ${it.raw}`);
         const out = [x.r.theme, `2027 超級龜龜｜${x.r.name}`, `元宵節｜${x.dates.map(dayText).join('、')}`, `${x.total} 站・${x.temples.length} 間活動廟宇`, '',
@@ -7918,7 +7994,7 @@ if (window.bearDesktop) {
           if (si) out.push('');
           out.push(sec.title);
           sec.list.forEach(it => {
-            const tags = [it.d && it.d.lantern ? '［活動廟宇］' : '', it.n === 1 ? '［起點］' : it.n === x.total ? '［終點］' : ''].filter(Boolean).join(' ');
+            const tags = [it.d && it.d.lantern ? '［活動廟宇］' : '', it.n === 1 ? '［起點］' : it.n && it.n === x.last ? '［終點］' : ''].filter(Boolean).join(' ');
             out.push(`${it.label} ${it.raw}${tags ? ' ' + tags : ''}`);
             const url = linkOfStop(it);
             if (url) out.push(` ${url}`);
@@ -7943,7 +8019,7 @@ if (window.bearDesktop) {
           stopRows.push({ group: sec.title }); stopStyles.push(null);
           rows.forEach(it => {
             const d = it.d, act = Boolean(d && d.lantern), same = allStops.filter(o => keyOfStop(o) === keyOfStop(it));
-            const ends = [same.some(o => o.n === 1) ? '起點' : '', same.some(o => o.n === x.total) ? '終點' : ''].filter(Boolean);
+            const ends = [same.some(o => o.n === 1) ? '起點' : '', same.some(o => o.n && o.n === x.last) ? '終點' : ''].filter(Boolean);
             const note = [act ? '活動廟宇' : '', ...ends].filter(Boolean).join('・');
             const label = same.map(o => o.label).join('/');
             stopRows.push(act
@@ -7960,7 +8036,7 @@ if (window.bearDesktop) {
       // 五大路線：點一條路線，再出現該路線的資訊
       blocks.push({ type: 'title', text: '澎湖元宵五大路線（點路線看該路線資訊）' },
         { type: 'pick', head: ['路線', '主題', '站數', '活動廟宇', '元宵日期', '起點', '終點'],
-          rows: info.map(x => { const st = x.secs.flatMap(sec => sec.list).filter(it => it.n); return [x.r.name, x.r.theme, `${x.total} 站`, `${x.temples.length} 間`, x.dates.join('、'), st[0].raw, st[st.length - 1].raw]; }),
+          rows: info.map(x => { const st = x.secs.flatMap(sec => sec.list).filter(it => it.n); return [x.r.name, x.r.theme, `${x.total} 站`, `${x.temples.length} 間`, x.dates.join('、'), st.length ? st[0].raw : '', st.length ? st[st.length - 1].raw : '']; }),
           cmds: info.map(x => `${x.r.name}元宵推薦`) });
       return { blocks, files: [{ label: '發表用TXT', name: '元宵路線推薦.txt', content: info.map(pubText).join(SEP) }] };
     }
