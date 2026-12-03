@@ -719,6 +719,22 @@
     .ln-items span.off,.tp-ln span.off{opacity:.45}
     .ln-items span.live{background:#fee2e2;border-color:#fca5a5}
     .ln-it-when{font-weight:900}
+    .ln-items .ln-it,.tp-ln .ln-it{display:inline-flex;align-items:stretch;padding:0;border:0;border-radius:8px;overflow:hidden;cursor:pointer;font-weight:400}
+    .ln-it .ln-k{padding:5px 10px;color:#fff;font-weight:400;display:flex;flex-direction:column;justify-content:center;white-space:nowrap}
+    .ln-it .ln-k small{font-size:.7rem;opacity:.95}
+    .ln-it .ln-v{padding:5px 10px;color:#fff;display:flex;align-items:center}
+    .ln-it.t{background:#c2410c}.ln-it.g{background:#6d28d9}
+    .ln-items .ln-it .ln-v,.tp-ln .ln-it .ln-v,.ln-items .ln-it .ln-k{background:none;border:0;border-radius:0;color:#fff}
+    .ln-st{margin-left:6px;font-style:normal;font-size:.72rem;color:#d32f2f}
+    #lnAct{position:fixed;inset:0;z-index:3000;background:rgba(42,26,18,.45);display:flex;align-items:center;justify-content:center;padding:16px}
+    #lnAct[hidden]{display:none}
+    .ln-act-box{width:100%;max-width:520px;max-height:85vh;overflow:auto;background:#fff;border-radius:16px;padding:14px 16px}
+    .ln-act-hd{display:flex;align-items:center;gap:8px;border-bottom:1px solid #f1dcc0;padding-bottom:8px}
+    .ln-act-hd b{font-size:1.1rem}.ln-act-box.t .ln-act-hd b{color:#c2410c}.ln-act-box.g .ln-act-hd b{color:#6d28d9}
+    .ln-act-x{margin-left:auto;width:34px;height:34px;border:0;border-radius:17px;background:#f4ece1;cursor:pointer}
+    .ln-act-row{display:grid;grid-template-columns:76px 1fr;gap:8px;padding:8px 0;border-bottom:1px solid #f1dcc0;font-size:.9rem}
+    .ln-act-row span{color:#777}
+    .ln-act-dm{width:100%;border-radius:10px;margin-top:8px}
     .ln-tag{display:inline-block;margin-left:5px;border-radius:999px;padding:0 6px;font-size:.66rem;font-weight:900;font-style:normal;line-height:1.5;vertical-align:1px}
     .ln-tag.off{background:#e5e7eb;color:#6b7280}.ln-tag.live{background:#dc2626;color:#fff}
     .tp-ln{display:flex;flex-direction:column;gap:4px}
@@ -2108,16 +2124,17 @@ function detailPairs(d) {
 function govMerge(get) {
   const sp = v => String(v || '').split(/[｜|│]/).map(x => x.trim());
   const units = String(get('參加政府單位活動') || '').split(/[、,，|｜│]/).map(x => x.trim()).filter(Boolean);
-  const N = sp(get('政府活動名稱')), D = sp(get('政府活動日期範圍')), T = sp(get('政府活動時間')), C = sp(get('政府活動內容'));
-  const items = [], gov = [], texts = {};
+  const N = sp(get('政府活動名稱')), D = sp(get('政府活動日期範圍')), T = sp(get('政府活動時間')), C = sp(get('政府活動內容')), M = sp(get('政府活動DM'));
+  const items = [], gov = [], texts = {}, dms = {};
   units.forEach((u, i) => {
     const n = N[i];
     if (/[-－]/.test(u) || !n) { gov.push(u); return; }
     gov.push(`${u}-${n}`);
-    items.push([D[i], T[i], n + (C[i] ? `（${C[i].replace(/[、|｜│]/g, '，')}）` : '')].filter(Boolean).join(' '));
+    items.push([D[i], T[i], n].filter(Boolean).join(' '));
     if (C[i]) texts[n] = C[i];
+    if (M[i]) dms[n] = M[i];
   });
-  return { items, gov: gov.join('、'), texts };
+  return { items, gov: gov.join('、'), texts, dms };
 }
 function imageUrl(value) {
   const raw = clean(value); if (!raw) return '';
@@ -3324,6 +3341,8 @@ function normalizeSheetRow(row, config) {
     const gv = govMerge(byPrefix);
     lantern.ownContent = lantern.content;
     lantern.govItems = gv.items;
+    lantern.govDms = gv.dms;
+    lantern.govTexts = gv.texts;
     if (gv.items.length) lantern.content = [lantern.content, ...gv.items].filter(Boolean).join('｜');
     if (gv.gov) lantern.gov = gv.gov;
     if ([lantern.theme, lantern.feature, lantern.dates, lantern.time, lantern.content, lantern.dm, lantern.gov].some(Boolean)) d.lantern = lantern;
@@ -5022,12 +5041,38 @@ const Lantern = (() => {
     return { text: g === 1 ? '明天開始' : g === 2 ? '後天開始' : `${g} 天後開始` };
   }
   const NOTE = '<span style="color:#d32f2f">(以廟方實際提供資訊為準)</span>';
+  /* 活動名稱＝第一個「（。，；：」前面那段（同 2027澎湖元宵）；整段當說明，點活動才顯示 */
+  const itemTitle = it => { const m = String(it.name).match(/^(.+?)\s*[（(。，,；;：:]/); return m ? m[1].trim() : it.name; };
+  const md = k => k.slice(5);
+  const itemWhen = (d, it) => { if (it.dateLabel) return it.dateLabel; const ds = itemDays(d, it); return ds.length ? (ds[0] === ds[ds.length - 1] ? md(ds[0]) : `${md(ds[0])}-${md(ds[ds.length - 1])}`) : ''; };
+  const itemTime = (d, it) => it.timeLabel || (it.gov ? '' : clean(d.lantern.time));
+  /* 細項：日期（深色底白字）＋活動名稱 時間＋狀態；廟方活動橘色、政府活動紫色；點了跳出說明 */
   const itemHtml = (d, it, day) => {
     const off = Boolean(day) && !itemOn(d, it, day), st = itemStatus(d, it), live = !off && Boolean(st.live);
-    const name = it.gov ? esc(it.name) : [...String(it.name).split(/(?<=。)/).map(x => x.trim()).filter(Boolean).map(richText), NOTE].join('<br>');
-    const head = [it.dateLabel ? `<b class="ln-it-when">${esc(it.dateLabel)}</b>` : '', name, it.timeLabel ? `<b class="ln-it-when">${esc(it.timeLabel)}</b>` : ''].filter(Boolean).join(' ');
-    return { off, live, past: Boolean(st.past), html: `${head}${off ? '<em class="ln-tag off">非本日</em>' : ''}${!off && st.text ? `<em class="ln-tag live">${esc(st.text)}</em>` : ''}` };
+    const when = itemWhen(d, it), tm = itemTime(d, it);
+    const stTxt = off ? '非本日' : st.text;
+    const html = `<b class="ln-k">${esc(when)}${stTxt ? `<small>${esc(stTxt)}</small>` : ''}</b><span class="ln-v">${esc([itemTitle(it), tm].filter(Boolean).join(' '))}</span>`;
+    return { off, live, past: Boolean(st.past), kind: it.gov ? 'g' : 't', ref: `${keyOf(d)}\u0001${items(d).indexOf(it)}`, html };
   };
+  /* 點活動：說明視窗（畫面中間） */
+  function openAct(ref) {
+    const [k, i] = String(ref).split('\u0001'), d = temples().find(x => keyOf(x) === k), it = d && items(d)[+i];
+    if (!it) return;
+    const ds = itemDays(d, it), st = itemStatus(d, it), L = d.lantern;
+    const dateText = ds.length ? (ds[0] === ds[ds.length - 1] ? ds[0] : `${ds[0]}-${ds[ds.length - 1]}`) : '';
+    const unit = it.gov ? (String(L.gov || '').split('、').find(g => g.endsWith('-' + itemTitle(it))) || '').split('-')[0] : '';
+    const gt = it.gov ? ((L.govTexts || {})[it.name] || '') : '';
+    const desc = it.gov ? (gt ? richText(gt) : '') : [...String(it.name).split(/(?<=。)/).map(x => x.trim()).filter(Boolean).map(richText), NOTE].join('<br>');
+    const rows = [['舉辦地點', esc(d.name)], ['活動日期', esc(dateText)], ['活動時間', esc(itemTime(d, it))], ['配合單位', esc(unit)], ['活動說明', desc]].filter(r => r[1]);
+    const dmSrc = it.gov ? (L.govDms || {})[it.name] : L.dm;
+    const dm = dmSrc && imageUrl(dmSrc) ? `<img class="ln-act-dm js-zoom-any" src="${esc(imageUrl(dmSrc))}" data-full="${esc(imageUrl(dmSrc))}" alt="" referrerpolicy="no-referrer">` : '';
+    let box = document.getElementById('lnAct');
+    if (!box) { box = document.createElement('div'); box.id = 'lnAct'; document.body.appendChild(box); box.addEventListener('click', e => { if (e.target === box || e.target.closest('.ln-act-x')) box.hidden = true; }); }
+    box.innerHTML = `<div class="ln-act-box ${it.gov ? 'g' : 't'}" role="dialog" aria-label="活動說明"><div class="ln-act-hd"><b>${esc(itemTitle(it))}</b>${st.text ? `<em class="ln-st">${esc(st.text)}</em>` : ''}<button type="button" class="ln-act-x" aria-label="關閉">✕</button></div>${rows.map(([a, v]) => `<div class="ln-act-row"><span>${a}</span><div>${v}</div></div>`).join('')}${dm}</div>`;
+    box.hidden = false;
+  }
+  document.addEventListener('click', e => { const a = e.target.closest('[data-ln-act]'); if (a) { e.preventDefault(); e.stopPropagation(); openAct(a.dataset.lnAct); } }, true);
+
   // 活動名稱：元宵主題；沒有主題就用活動內容細項名稱（不含日期時間）。比對用的鍵去掉空白、全半形差異
   const actName = d => clean(d.lantern.theme) || items(d).map(it => it.name).filter(Boolean).join('、') || '元宵活動';
   const actKey = name => String(name || '').normalize('NFKC').replace(/\s+/g, '').replace(/[－–—~～]/g, '-');
@@ -5060,7 +5105,7 @@ const Lantern = (() => {
       <div class="ln-body">
         ${L.dates || period(d) || L.time ? `<div class="ln-when">${L.dates || period(d) ? `<span>📅 ${esc(shortRange(d))}</span>` : ''}${L.time ? `<span>🕘 ${esc(L.time)}</span>` : ''}</div>` : ''}
         ${L.feature ? `<p class="ln-feature">✨ ${richText(L.feature)}</p>` : ''}
-        ${list.length ? `<div class="ln-items">${list.map(x => `<span class="${x.off ? 'off' : x.live ? 'live' : ''}">${x.html}</span>`).join('')}</div>` : ''}
+        ${list.length ? `<div class="ln-items">${list.map(x => `<span class="ln-it ${x.kind}${x.off ? ' off' : ''}" data-ln-act="${esc(x.ref)}">${x.html}</span>`).join('')}</div>` : ''}
         <div class="ln-actions"><button type="button" class="ev-btn" data-place-key="${esc(keyOf(d))}">地圖定位</button><a class="ev-btn nav" href="${esc(getTargetUrl(d))}" target="_blank" rel="noopener noreferrer">Google 導航</a></div>
       </div></article>`;
   }
@@ -7119,7 +7164,7 @@ const TempleInfo = (() => {
       const day = Lantern.filterDay(), parts = [];
       let plain = null;
       Lantern.items(d).forEach(it => {
-        const x = Lantern.itemHtml(d, it, day), span = `<span class="${x.off ? 'off' : x.live ? 'live' : ''}">${x.html}</span>`;
+        const x = Lantern.itemHtml(d, it, day), span = `<span class="ln-it ${x.kind}${x.off ? ' off' : ''}" data-ln-act="${esc(x.ref)}">${x.html}</span>`;
         if (x.past) return;
         if (it.label) parts.push(`<div class="tp-ln-line">${span}</div>`);
         else if (plain) plain.push(span);
