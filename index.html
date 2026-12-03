@@ -7486,7 +7486,15 @@ if (window.bearDesktop) {
         else blocks.push({ type: 'title', text: `${p.label} 沒有支出紀錄` });
         return { blocks };
       }
-      if (!kw) return '要查哪一項？例如：查帳、11月查帳、早餐花費、餐飲日用花多少、11/01-11/15 手續費花費';
+      // 只打期間＋花費（11月花費、本月花多少）：該期間各類別支出
+      if (!kw) {
+        const outs = inP.filter(x => x.l['收支'] !== '收入' && ledAmt(x.l) > 0), byCat = new Map();
+        outs.forEach(x => { const c = x.l['類別'] || '其他'; byCat.set(c, (byCat.get(c) || 0) + ledAmt(x.l)); });
+        const cats = [...byCat.entries()].sort((a, b) => b[1] - a[1]), total = cats.reduce((a, [, v]) => a + v, 0);
+        const t = `${p.label} 各類別支出`;
+        if (!cats.length) return `${p.label} 沒有支出紀錄`;
+        return { blocks: [{ type: 'title', text: t }, { type: 'table', title: t, head: ['類別', '金額'], rows: cats.map(([c, v]) => [c, `$${money(v)}`]), styles: cats.map((_, i) => tint(i)), foot: [['合計', `$${money(total)}（${outs.length} 筆）`]], copyBtn: true }] };
+      }
       // 類別名稱（例如 餐飲日用、手續費）查整個類別；其他字查項目、備註裡有這個字的
       const catNames = new Set(all.map(x => String(x.l['類別'] || '')).filter(Boolean));
       const byCat = catNames.has(kw);
