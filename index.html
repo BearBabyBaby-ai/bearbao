@@ -217,7 +217,8 @@
     #view-map .controls{padding:13px 14px 11px;background:#fff;border-bottom:1px solid var(--line)}
     #view-map .search{width:100%;border:1px solid #b9d5dc;border-radius:12px;padding:11px 13px;background:#fff;outline:none}
     #view-map .search:focus{border-color:var(--sea);box-shadow:0 0 0 3px rgba(14,165,168,.14)}
-    #view-map .type-filters{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin-top:9px}
+    #view-map .type-filters{display:grid;grid-template-columns:repeat(var(--cols,3),minmax(0,1fr));gap:7px;margin-top:9px}
+    #view-map .type-filters .filter{height:40px;padding:0 4px;white-space:nowrap;overflow:hidden;line-height:38px}
     #view-map .filter{border:1px solid var(--line);background:#eef7f8;color:#315767;border-radius:10px;padding:9px 5px;font-size:.84rem;font-weight:800}
     #view-map .filter.active{background:var(--blue);border-color:var(--blue);color:#fff}
     /* 資料類型按鈕、分類按鈕各有自己的顏色（未選淡色、選到實色） */
@@ -274,7 +275,7 @@
     #view-map .data-row.is-closed{background:#fff5f5}
     #view-map .load-more{display:block;width:100%;border:0;border-top:1px solid #e6f0f2;background:#f5fbfc;color:#075985;font-weight:900;padding:11px;font-size:.84rem}
     @media(max-width:1120px){#view-map .nearby-panel{max-height:42%}#view-map .album-card{flex-basis:170px}}
-    @media(max-width:560px){#view-map .type-filters{grid-template-columns:repeat(2,minmax(0,1fr))}}
+    @media(max-width:560px){#view-map .type-filters .filter{font-size:.76rem;padding:0 2px}}
     @media(max-width:820px){
       #view-map{flex-direction:column}
       #view-map .panel{flex:1;width:100%;max-width:100%;border-right:none;box-shadow:none}
@@ -3468,6 +3469,8 @@ function applyMapSettings() {
   sheetConfigs.forEach(s => { typeGlyph[s.type] = s.glyph; typeColor[s.type] = s.color; });
   regionSelect.innerHTML = '<option value="">全部區域</option>' + regionOrder.map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join('');
   const typeConfigs = sheetConfigs.filter((s, i) => sheetConfigs.findIndex(x => x.type === s.type) === i);   /* 同一類別讀兩張工作表時只列一次 */
+  /* 類別按鈕：4 種以內一排；5～9 種 3 欄（9 種＝3x3）；超過 9 種 4 欄；文字一律一行 */
+  typeFilters.style.setProperty('--cols', typeConfigs.length <= 4 ? typeConfigs.length : typeConfigs.length <= 9 ? 3 : 4);
   typeFilters.innerHTML = typeConfigs.map(s => `<button type="button" class="filter" data-type="${esc(s.type)}" style="--fc:${s.color}">${esc(s.type)}</button>`).join('');
   legend.innerHTML = typeConfigs.map(s => `<span class="legend-item"><span class="legend-dot" style="background:${s.color}"></span>${esc(s.type)}</span>`).join('')
     + '<span class="legend-item"><span class="legend-dot" style="background:linear-gradient(135deg,#f59e0b,#ef4444)"></span>活動</span>';
