@@ -3467,8 +3467,9 @@ function setRegionFromLocation() {
 function applyMapSettings() {
   sheetConfigs.forEach(s => { typeGlyph[s.type] = s.glyph; typeColor[s.type] = s.color; });
   regionSelect.innerHTML = '<option value="">全部區域</option>' + regionOrder.map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join('');
-  typeFilters.innerHTML = sheetConfigs.map(s => `<button type="button" class="filter" data-type="${esc(s.type)}" style="--fc:${s.color}">${esc(s.type)}</button>`).join('');
-  legend.innerHTML = sheetConfigs.map(s => `<span class="legend-item"><span class="legend-dot" style="background:${s.color}"></span>${esc(s.type)}</span>`).join('')
+  const typeConfigs = sheetConfigs.filter((s, i) => sheetConfigs.findIndex(x => x.type === s.type) === i);   /* 同一類別讀兩張工作表時只列一次 */
+  typeFilters.innerHTML = typeConfigs.map(s => `<button type="button" class="filter" data-type="${esc(s.type)}" style="--fc:${s.color}">${esc(s.type)}</button>`).join('');
+  legend.innerHTML = typeConfigs.map(s => `<span class="legend-item"><span class="legend-dot" style="background:${s.color}"></span>${esc(s.type)}</span>`).join('')
     + '<span class="legend-item"><span class="legend-dot" style="background:linear-gradient(135deg,#f59e0b,#ef4444)"></span>活動</span>';
 }
 
