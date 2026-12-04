@@ -2061,24 +2061,17 @@ window.addEventListener('pageshow', e => {
 
 const MAP_DESK = /Electron/i.test(navigator.userAgent);   /* 電腦端（Windows 版） */
 const SPEED_T = MAP_DESK ? '測速執法' : '測速・科技執法';
-const isPortT = t => t === '港口・遊客中心' || t === '港口' || t === '遊客中心';
+const isPortT = t => t === '港口';
 const GOV_T = '公務單位';
-const isVisitor = row => clean(row['主類別']) === '旅遊服務';   /* 公務單位裡的遊客中心、旅遊資訊站 */
 const sheetConfigs = [
   { key: '美食清單', gid: HUB_GIDS.food, type: '美食', nameField: '名稱', glyph: '食', color: '#f97316' },
   { key: '景點', gid: HUB_GIDS.spot, type: '景點', nameField: '景點名稱', glyph: '景', color: '#0284c7' },
   { key: '廟宇', gid: HUB_GIDS.temple, type: '廟宇', nameField: '廟宇名稱', glyph: '廟', color: '#a855f7' },
   { key: '其他店家', gid: HUB_GIDS.shop, type: '其他店家', nameField: '名稱', glyph: '店', color: '#16a34a' },
   
-  /* 工作表「港口」只有港口；遊客中心、旅遊資訊站在工作表「公務單位」（主類別 旅遊服務） */
-  ...(MAP_DESK ? [   /* 電腦端：港口、遊客中心分開（同熊熊綜合系統） */
-    { key: '港口', gid: HUB_GIDS.port, type: '港口', nameField: '景點名稱', glyph: '港', color: '#0e7490', home: false },
-    { key: '公務單位', gid: HUB_GIDS.gov, type: '遊客中心', nameField: '名稱', glyph: '遊', color: '#e11d48', home: false, match: isVisitor }
-  ] : [
-    { key: '港口', gid: HUB_GIDS.port, type: '港口・遊客中心', nameField: '景點名稱', glyph: '港', color: '#0e7490', home: false },
-    { key: '公務單位', gid: HUB_GIDS.gov, type: '港口・遊客中心', nameField: '名稱', glyph: '港', color: '#0e7490', home: false, match: isVisitor }
-  ]),
-  { key: '公務單位', gid: HUB_GIDS.gov, type: GOV_T, nameField: '名稱', glyph: '公', color: '#475569', home: false, match: row => !isVisitor(row) },
+  /* 工作表「港口」只有港口；遊客中心、旅遊資訊站已移到工作表「公務單位」，跟著公務單位顯示 */
+  { key: '港口', gid: HUB_GIDS.port, type: '港口', nameField: '景點名稱', glyph: '港', color: '#0e7490', home: false },
+  { key: '公務單位', gid: HUB_GIDS.gov, type: GOV_T, nameField: '名稱', glyph: '公', color: '#475569', home: false },
   { key: '測速與科技執法', gid: '777020', type: SPEED_T, nameField: '設置地點', glyph: '速', color: '#dc2626', home: false }
 ];
 const regionOrder = ['馬公市', '湖西鄉', '白沙鄉', '西嶼鄉', '望安鄉', '七美鄉'];
@@ -3366,7 +3359,7 @@ function normalizeSheetRow(row, config) {
   }
   d.fb = pick('FB'); d.web = pick('官網');
   if (config.key === '港口') { d.desc = pick('簡易說明'); d.legend = pick('傳說'); d.category = '港口'; }
-  if (config.key === '公務單位') { d.desc = pick('簡易說明'); d.legend = pick('傳說'); d.hours = pick('服務時間'); d.category = isVisitor(row) ? '遊客中心' : [pick('主類別'), pick('次類別')].filter(Boolean).join('・'); }
+  if (config.key === '公務單位') { d.desc = pick('簡易說明'); d.legend = pick('傳說'); d.hours = pick('服務時間'); d.category = [pick('主類別'), pick('次類別')].filter(Boolean).join('・'); }
   if (config.type === SPEED_T) { d.category = pick('類型'); d.speed = pick('速限'); d.dir = pick('拍攝方向'); d.items = pick('取締項目'); d.tech = pick('科技執法種類'); d.unit = pick('管轄分局'); d.service = d.items; }   
   d.raw = row;   /* 原始欄位，給複合式搜尋用 */
   d.searchText = [d.name, d.region, d.village, d.mainCategory, d.category, d.service, d.recommendation, d.deity, d.address, d.hours, d.type, d.desc || ''].join(' ').toLowerCase();
