@@ -2276,7 +2276,7 @@ function pinIcon(d) {
 function buildMarker(d) {
   const m = L.marker([d.lat, d.lng], { icon: pinIcon(d), title: d.name });
   m.bindTooltip(esc(d.name), { permanent: false, direction: 'top', offset: [d.pinShift || 0, -28], className: 'marker-label' });
-  m.bindPopup(() => popup(d), { maxWidth: 300 });
+  m.bindPopup(() => popup(d), { maxWidth: 300, autoPanPaddingTopLeft: [20, 150], autoPanPaddingBottomRight: [20, 20] });   /* 資訊視窗不被上方提示、圖例蓋住 */
   m.on('popupopen', () => renderNearby(d));
   return m;
 }
@@ -4898,7 +4898,7 @@ const Events = (() => {
       const icon = L.divIcon({ className: '', html: '<div class="map-pin ev-pin"><span>活</span></div>', iconSize: [34, 34], iconAnchor: [17, 34], popupAnchor: [0, -30] });
       const m = L.marker([p.lat, p.lng], { icon, title: `${p.name}（活動）`, zIndexOffset: 1000 });
       m.bindTooltip(`🎉 ${esc(p.name)}`, { direction: 'top', offset: [0, -32], className: 'marker-label' });
-      m.bindPopup(() => eventPopup(p, items), { maxWidth: 300 });
+      m.bindPopup(() => eventPopup(p, items), { maxWidth: 300, autoPanPaddingTopLeft: [20, 150], autoPanPaddingBottomRight: [20, 20] });
       m.on('popupopen', () => renderNearby(p));
       eventLayer.addLayer(m);
     });
