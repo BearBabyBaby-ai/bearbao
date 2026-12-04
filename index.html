@@ -286,10 +286,12 @@
     .leaflet-popup-content{min-width:220px;max-width:290px}
     .popup-title{font-size:1rem;font-weight:900;color:#075985}
     .popup-type{display:inline-block;margin-top:5px;padding:3px 7px;border-radius:999px;color:#fff;font-size:.7rem;font-weight:800}
-    .popup-meta{margin-top:7px;font-size:.8rem;line-height:1.55;color:#334e5c}
+    .popup-meta{white-space:pre-line;margin-top:7px;font-size:.8rem;line-height:1.55;color:#334e5c}
     .popup-label{color:#738b96}
     .popup-coord{margin-top:7px;font:12px ui-monospace,monospace;color:#607d8b}
     .popup-image{display:block;width:100%;max-height:150px;object-fit:cover;border-radius:10px;margin:9px 0 5px;border:1px solid #d7e8ec}
+    .popup-links{display:flex;gap:8px}.popup-links .popup-nav-btn{flex:1}.popup-nav-btn.popup-fb{background:#fff;color:#0a6fb3!important;border:1.5px solid #0a6fb3}
+    @media (max-width:820px){.popup-links{flex-direction:column;gap:0}}
     .popup-nav-btn{display:block;margin-top:10px;padding:8px;background:#0ea5e9;color:#fff!important;text-align:center;border-radius:8px;text-decoration:none;font-weight:800;font-size:.9rem;transition:.2s}
     .popup-nav-btn:hover{background:#0284c7}
     .map-pin{width:30px;height:30px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);border:3px solid #fff;box-shadow:0 3px 9px rgba(0,0,0,.3);display:grid;place-items:center}
@@ -1176,6 +1178,9 @@
     .tp-row a{color:#0a6fb3;text-decoration:none}
     .tp-sec{margin-top:14px;padding-top:12px;border-top:1px dashed #d1d5db}
     .tp-sec h4{margin:0 0 6px;font-size:1.02rem;color:#7c2d12}
+    .tp-links{display:flex;gap:10px;margin-top:16px}.tp-links .tp-go{flex:1;margin-top:0}.tp-go.tp-fb{background:#fff;color:#0a6fb3;border:1.5px solid #0a6fb3}
+    @media (max-width:820px){.tp-links{flex-direction:column}}
+    .tp-thumbs{display:flex;gap:6px;overflow-x:auto;margin:-4px 0 12px}.tp-thumbs img{flex:none;width:64px;height:48px;object-fit:cover;border-radius:6px;opacity:.7;cursor:pointer}.tp-thumbs img.on{outline:2px solid #0a6fb3;opacity:1}
     .tp-go{display:block;margin-top:16px;padding:12px;border-radius:12px;background:#0a6fb3;color:#fff;text-align:center;font-weight:700;text-decoration:none}
   
     
@@ -1737,7 +1742,7 @@ const HUB_ID = '1LOr4_3ugTHvTIi4UIfgVz2atVFh2K32zh7YKrrHxTwk';
 const HUB_SHEETS = { settings: { gid: '0', sheet: '系統設定' }, notices: { gid: '101', sheet: '公告' }, links: { gid: '102', sheet: '快速連結' } };
 
 const HUB_GIDS = {
-  food: '1582663006', spot: '2085392869', temple: '2137991614', shop: '1777099957', port: '777001',
+  food: '1582663006', spot: '2085392869', temple: '2137991614', shop: '1777099957', port: '777001', gov: '777030',
   special: '2116605762', activity: '1977832611', tide: '1122135459', forecast: '776158339'
 };
 const CFG = {
@@ -2056,16 +2061,23 @@ window.addEventListener('pageshow', e => {
 const MAP_DESK = /Electron/i.test(navigator.userAgent);   /* 電腦端（Windows 版） */
 const SPEED_T = MAP_DESK ? '測速執法' : '測速・科技執法';
 const isPortT = t => t === '港口・遊客中心' || t === '港口' || t === '遊客中心';
+const GOV_T = '公務單位';
+const isVisitor = row => clean(row['主類別']) === '旅遊服務';   /* 公務單位裡的遊客中心、旅遊資訊站 */
 const sheetConfigs = [
   { key: '美食清單', gid: HUB_GIDS.food, type: '美食', nameField: '名稱', glyph: '食', color: '#f97316' },
   { key: '景點', gid: HUB_GIDS.spot, type: '景點', nameField: '景點名稱', glyph: '景', color: '#0284c7' },
   { key: '廟宇', gid: HUB_GIDS.temple, type: '廟宇', nameField: '廟宇名稱', glyph: '廟', color: '#a855f7' },
   { key: '其他店家', gid: HUB_GIDS.shop, type: '其他店家', nameField: '名稱', glyph: '店', color: '#16a34a' },
   
+  /* 工作表「港口」只有港口；遊客中心、旅遊資訊站在工作表「公務單位」（主類別 旅遊服務） */
   ...(MAP_DESK ? [   /* 電腦端：港口、遊客中心分開（同熊熊綜合系統） */
-    { key: '港口、遊客中心', gid: HUB_GIDS.port, type: '港口', nameField: '景點名稱', glyph: '港', color: '#0e7490', home: false, match: row => clean(row['主類別']) === '交通設施' },
-    { key: '港口、遊客中心', gid: HUB_GIDS.port, type: '遊客中心', nameField: '景點名稱', glyph: '遊', color: '#e11d48', home: false, match: row => clean(row['主類別']) !== '交通設施' }
-  ] : [{ key: '港口、遊客中心', gid: HUB_GIDS.port, type: '港口・遊客中心', nameField: '景點名稱', glyph: '港', color: '#0e7490', home: false }]),
+    { key: '港口', gid: HUB_GIDS.port, type: '港口', nameField: '景點名稱', glyph: '港', color: '#0e7490', home: false },
+    { key: '公務單位', gid: HUB_GIDS.gov, type: '遊客中心', nameField: '名稱', glyph: '遊', color: '#e11d48', home: false, match: isVisitor }
+  ] : [
+    { key: '港口', gid: HUB_GIDS.port, type: '港口・遊客中心', nameField: '景點名稱', glyph: '港', color: '#0e7490', home: false },
+    { key: '公務單位', gid: HUB_GIDS.gov, type: '港口・遊客中心', nameField: '名稱', glyph: '港', color: '#0e7490', home: false, match: isVisitor }
+  ]),
+  { key: '公務單位', gid: HUB_GIDS.gov, type: GOV_T, nameField: '名稱', glyph: '公', color: '#475569', home: false, match: row => !isVisitor(row) },
   { key: '測速與科技執法', gid: '777020', type: SPEED_T, nameField: '設置地點', glyph: '速', color: '#dc2626', home: false }
 ];
 const regionOrder = ['馬公市', '湖西鄉', '白沙鄉', '西嶼鄉', '望安鄉', '七美鄉'];
@@ -2115,8 +2127,9 @@ function detailPairs(d) {
   const area = [d.region, d.village].filter(Boolean).join('・');
   if (d.type === '美食') return [['區域', area], ['類別', [d.mainCategory, d.category].filter(Boolean).join('・')], ['餐食／服務', d.service], ['推薦', d.recommendation], ['地址', d.address], ['電話', d.phone], ['營業時間', d.hours]];
   if (d.type === '景點') return [['區域', area], ['分類', [d.mainCategory, d.category].filter(Boolean).join('・')], ['地址', d.address]];
-  if (d.type === '廟宇') return [['區域', area], ['主祀', d.deity], ['地址', d.address], ['電話', d.phone]];
-  if (isPortT(d.type)) return [['區域', area], ['類別', d.category], ['地址', d.address], ['說明', d.desc], ['傳說', d.legend]];
+  if (d.type === '廟宇') { const L = d.lantern || {}; return [['鄉市', d.region], ['村里', d.village], ['主祀', d.deity], ['電話', d.phone], ['地址', d.address], ['活動主題', L.theme], ['活動特色', L.feature], ['元宵日期', d.lantern && typeof Lantern !== 'undefined' ? Lantern.periodText(d) : ''], ['活動內容', d.lantern && typeof Lantern !== 'undefined' ? Lantern.contentLines(d) : ''], ['廟宇史蹟', d.history]]; }
+  if (isPortT(d.type)) return [['區域', area], ['類別', d.category], ['電話', d.phone], ['服務時間', d.hours], ['地址', d.address], ['說明', d.desc], ['傳說', d.legend]];
+  if (d.type === GOV_T) return [['區域', area], ['類別', d.category], ['電話', d.phone], ['服務時間', d.hours], ['地址', d.address], ['說明', d.desc]];
   if (d.type === SPEED_T) return [['區域', area], ['類型', d.category], ['速限', d.speed ? `${d.speed} 公里` : ''], ['拍攝方向', d.dir ? `${dirArrow(d.dir)} ${d.dir}` : ''], ['取締項目', d.items], ['科技執法種類', d.tech], ['管轄分局', d.unit]];
   return [['區域', area], ['類別', d.category], ['地址', d.address], ['電話', d.phone], ['營業時間', d.hours]];
 }
@@ -2136,6 +2149,8 @@ function govMerge(get) {
   });
   return { items, gov: gov.join('、'), texts, dms };
 }
+/* 一格多張圖（用「│」「｜」或換行隔開）：全部轉成縮圖網址 */
+function imageUrls(value) { return [...new Set(String(value || '').split(/[│｜|\n]+/).map(imageUrl).filter(Boolean))]; }
 function imageUrl(value) {
   const raw = clean(value); if (!raw) return '';
   const match = raw.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i) || raw.match(/drive\.google\.com\/[^\s]*[?&]id=([a-zA-Z0-9_-]+)/i);
@@ -2222,7 +2237,7 @@ function popup(d) {
   const image = src ? `<img class="popup-image js-zoom${isCatPic(src) ? ' cat-pic' : ''}" src="${esc(src)}" data-full="${esc(src)}" alt="${esc(d.name)} 圖片" loading="lazy" referrerpolicy="no-referrer" style="cursor:zoom-in">` : '';
   const closed = isClosed(d) ? '<span class="closed-tag">歇業</span>' : '';
   const meta = detailPairs(d).filter(([, v]) => clean(v)).map(([k, v]) => `<div class="popup-meta"><span class="popup-label">${k}：</span>${esc(v)}</div>`).join('');
-  return `<div class="popup-title">${esc(d.name)}${closed}</div><span class="popup-type" style="background:${color}">${esc(d.region)}・${esc(d.type)}</span>${image}${meta}<a href="${esc(getTargetUrl(d))}" class="popup-nav-btn" target="_blank" rel="noopener noreferrer">開啟 Google Map</a><div class="popup-coord">${d.lat.toFixed(6)}, ${d.lng.toFixed(6)}</div>`;
+  return `<div class="popup-title">${esc(d.name)}${closed}</div><span class="popup-type" style="background:${color}">${esc(d.region)}・${esc(d.type)}</span>${image}${meta}${(d.fb || d.web) ? `<div class="popup-links">${d.fb ? `<a href="${esc(d.fb)}" class="popup-nav-btn popup-fb" target="_blank" rel="noopener noreferrer">FB</a>` : ''}${d.web ? `<a href="${esc(d.web)}" class="popup-nav-btn popup-fb" target="_blank" rel="noopener noreferrer">官網</a>` : ''}<a href="${esc(getTargetUrl(d))}" class="popup-nav-btn" target="_blank" rel="noopener noreferrer">導航</a></div>` : `<a href="${esc(getTargetUrl(d))}" class="popup-nav-btn" target="_blank" rel="noopener noreferrer">開啟 Google Map</a>`}<div class="popup-coord">${d.lat.toFixed(6)}, ${d.lng.toFixed(6)}</div>`;
 }
 map.getContainer().addEventListener('click', e => {
   const img = e.target.closest('.js-zoom');
@@ -3348,7 +3363,9 @@ function normalizeSheetRow(row, config) {
     if ([lantern.theme, lantern.feature, lantern.dates, lantern.time, lantern.content, lantern.dm, lantern.gov].some(Boolean)) d.lantern = lantern;
     d.history = byPrefix('廟宇史蹟'); d.legend = byPrefix('傳說');
   }
-  if (config.key === '港口、遊客中心') { d.desc = pick('簡易說明'); d.legend = pick('傳說'); d.category = clean(row['主類別']) === '交通設施' ? '港口' : '遊客中心'; }
+  d.fb = pick('FB'); d.web = pick('官網');
+  if (config.key === '港口') { d.desc = pick('簡易說明'); d.legend = pick('傳說'); d.category = '港口'; }
+  if (config.key === '公務單位') { d.desc = pick('簡易說明'); d.legend = pick('傳說'); d.hours = pick('服務時間'); d.category = isVisitor(row) ? '遊客中心' : [pick('主類別'), pick('次類別')].filter(Boolean).join('・'); }
   if (config.type === SPEED_T) { d.category = pick('類型'); d.speed = pick('速限'); d.dir = pick('拍攝方向'); d.items = pick('取締項目'); d.tech = pick('科技執法種類'); d.unit = pick('管轄分局'); d.service = d.items; }   
   d.raw = row;   /* 原始欄位，給複合式搜尋用 */
   d.searchText = [d.name, d.region, d.village, d.mainCategory, d.category, d.service, d.recommendation, d.deity, d.address, d.hours, d.type, d.desc || ''].join(' ').toLowerCase();
@@ -5065,7 +5082,7 @@ const Lantern = (() => {
     const desc = it.gov ? (gt ? richText(gt) : '') : [...String(it.name).split(/(?<=。)/).map(x => x.trim()).filter(Boolean).map(richText), NOTE].join('<br>');
     const rows = [['舉辦地點', esc(d.name)], ['活動日期', esc(dateText)], ['活動時間', esc(itemTime(d, it))], ['配合單位', esc(unit)], ['活動說明', desc]].filter(r => r[1]);
     const dmSrc = it.gov ? (L.govDms || {})[it.name] : L.dm;
-    const dm = dmSrc && imageUrl(dmSrc) ? `<img class="ln-act-dm js-zoom-any" src="${esc(imageUrl(dmSrc))}" data-full="${esc(imageUrl(dmSrc))}" alt="" referrerpolicy="no-referrer">` : '';
+    const dm = imageUrls(dmSrc).map(u => `<img class="ln-act-dm js-zoom-any" src="${esc(u)}" data-full="${esc(u)}" alt="" referrerpolicy="no-referrer">`).join('');
     let box = document.getElementById('lnAct');
     if (!box) { box = document.createElement('div'); box.id = 'lnAct'; document.body.appendChild(box); box.addEventListener('click', e => { if (e.target === box || e.target.closest('.ln-act-x')) box.hidden = true; }); }
     box.innerHTML = `<div class="ln-act-box ${it.gov ? 'g' : 't'}" role="dialog" aria-label="活動說明"><div class="ln-act-hd"><b>${esc(itemTitle(it))}</b>${st.text ? `<em class="ln-st">${esc(st.text)}</em>` : ''}<button type="button" class="ln-act-x" aria-label="關閉">✕</button></div>${rows.map(([a, v]) => `<div class="ln-act-row"><span>${a}</span><div>${v}</div></div>`).join('')}${dm}</div>`;
@@ -7158,6 +7175,8 @@ if (document.getElementById('lnSort')) document.getElementById('lnSort').innerHT
 if (typeof Lantern !== 'undefined') Lantern.render();
 
 
+/* 廟宇資訊多張圖：點縮圖換大圖 */
+document.addEventListener('click', e => { const t = e.target.closest('[data-tp-pic]'); if (!t) return; const m = document.getElementById('tpPic'); if (m) { m.src = t.dataset.tpPic; m.dataset.full = t.dataset.tpPic; } t.parentNode.querySelectorAll('img').forEach(x => x.classList.toggle('on', x === t)); });
 const TempleInfo = (() => {
   const row = (k, v) => v ? `<div class="tp-row"><span>${k}</span><b>${v}</b></div>` : '';
   const rowAll = (k, v) => `<div class="tp-row"><span>${k}</span><b>${v || '—'}</b></div>`;   
@@ -7178,23 +7197,23 @@ const TempleInfo = (() => {
       });
       lnHtml = parts.length ? `<div class="tp-ln">${parts.map(p => Array.isArray(p) ? `<div class="tp-ln-row">${p.join('')}</div>` : p).join('')}</div>` : '';
     }
+    /* 廟宇資訊：鄉市、村里、主祀、電話、地址、活動主題、活動特色、元宵日期、活動內容、廟宇史蹟；最後 FB、導航（電腦左右、手機上下） */
+    const pics = imageUrls(d.image);
     return `<div class="tp">
-      ${src ? `<img class="tp-pic" src="${esc(src)}" alt="${esc(d.name)}" referrerpolicy="no-referrer">` : ''}
+      ${src ? `<img class="tp-pic js-zoom-any" id="tpPic" src="${esc(src)}" data-full="${esc(src)}" alt="${esc(d.name)}" referrerpolicy="no-referrer">` : ''}
+      ${pics.length > 1 ? `<div class="tp-thumbs">${pics.map((u, i) => `<img${i ? '' : ' class="on"'} src="${esc(u.replace('sz=w1200', 'sz=w200'))}" data-tp-pic="${esc(u)}" alt="" referrerpolicy="no-referrer">`).join('')}</div>` : ''}
       <span class="tp-tag">廟宇</span>
       <h2 class="tp-name">${esc(d.name)}</h2>
-      ${d.history ? `<p class="tp-text">${richText(d.history)}</p>` : ''}
-      <div class="tp-rows">
-        ${row('所在地', esc([d.region, d.village].filter(Boolean).join('・')))}
-        ${row('地址', esc(d.address))}
-        ${row('電話', d.phone ? `<a href="tel:${esc(d.phone.replace(/[^\d+]/g, ''))}">${esc(d.phone)}</a>` : '')}
+      <div class="tp-rows tp-wide">
+        ${row('鄉市', esc(d.region))}
+        ${row('村里', esc(d.village))}
         ${row('主祀', esc(d.deity))}
-        ${row('座標', `${d.lat.toFixed(7)}, ${d.lng.toFixed(7)}`)}
+        ${row('電話', d.phone ? `<a href="tel:${esc(d.phone.replace(/[^\d+]/g, ''))}">${esc(d.phone)}</a>` : '')}
+        ${row('地址', esc(d.address))}
+        ${d.lantern ? row('活動主題', esc(L.theme)) + row('活動特色', L.feature ? richText(L.feature) : '') + row('元宵日期', esc(Lantern.periodText(d))) + row('活動內容', lnHtml) : ''}
+        ${row('廟宇史蹟', d.history ? richText(d.history) : '')}
       </div>
-      ${d.lantern ? `<div class="tp-sec"><h4>🏮 元宵活動</h4><div class="tp-rows tp-wide">
-        ${rowAll('元宵主題', esc(L.theme))}${rowAll('元宵特色', L.feature ? richText(L.feature) : '')}${rowAll('元宵活動日期', esc(Lantern.periodText(d)))}${rowAll('元宵活動時間', esc(L.time))}${rowAll('元宵活動內容', lnHtml)}${L.dm && imageUrl(L.dm) ? rowAll('元宵活動DM', `<a href="${esc(L.dm)}" target="_blank" rel="noopener noreferrer"><img class="tp-pic" src="${esc(imageUrl(L.dm))}" alt="" referrerpolicy="no-referrer"></a>`) : ''}${rowAll('參加政府單位活動', esc(L.gov))}
-      </div></div>` : ''}
-      ${d.legend ? `<div class="tp-sec"><h4>📜 傳說</h4><p class="tp-text">${richText(d.legend)}</p></div>` : ''}
-      <a class="tp-go" href="${esc(getTargetUrl(d))}" target="_blank" rel="noopener noreferrer">開啟 Google 地圖</a>
+      <div class="tp-links">${d.fb ? `<a class="tp-go tp-fb" href="${esc(d.fb)}" target="_blank" rel="noopener noreferrer">FB</a>` : ''}<a class="tp-go" href="${esc(getTargetUrl(d))}" target="_blank" rel="noopener noreferrer">導航</a></div>
     </div>`;
   }
   function open(d) { Modal.open('廟宇資訊', build(d)); }
