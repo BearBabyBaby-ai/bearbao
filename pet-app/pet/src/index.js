@@ -372,6 +372,22 @@ function pollForeground() {
   }
 }
 
+// 熊寶、對話框每幾秒確認一次：還在最上層、看得到（切換視窗或其他置頂視窗蓋上來後自己恢復）
+function keepOnTop() {
+  if (hidden || fullscreenOn) return;
+  for (const [b, h] of handles) {
+    if (!h.win || h.win.isDestroyed()) continue;
+    if (!h.win.isAlwaysOnTop()) h.win.setAlwaysOnTop(true, 'screen-saver');
+    if (!h.win.isVisible()) h.win.showInactive();
+    if (h.win.getOpacity() < 1 && !b.clone) h.win.setOpacity(1);
+    h.win.moveTop();
+  }
+  if (desk && chatWin && !chatWin.isDestroyed() && chatWin.isVisible()) {
+    if (!chatWin.isAlwaysOnTop()) chatWin.setAlwaysOnTop(true, 'screen-saver');
+    chatWin.moveTop();
+  }
+}
+
 function setFullscreen(on) {
   fullscreenOn = on;
   if (desk) { if (on) hideChat(); else showChat(false); }
@@ -436,7 +452,7 @@ function makeChat() {
   chatWin = new BrowserWindow({
     ...chatBounds(), show: false, frame: false, transparent: true, backgroundColor: '#00000000',
     resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
-    skipTaskbar: true, alwaysOnTop: false, hasShadow: false, title: '熊寶工作中',
+    skipTaskbar: true, alwaysOnTop: true, hasShadow: false, title: '熊寶工作中',
     webPreferences: { preload: path.join(__dirname, 'desk-preload.js'), spellcheck: false }
   });
   // 對話框裡的連結（地圖、Flightradar24）用瀏覽器開啟
@@ -445,6 +461,8 @@ function makeChat() {
     return { action: 'deny' };
   });
   chatWin.webContents.on('will-navigate', e => e.preventDefault());
+  // 對話框和熊寶一樣置頂：切換視窗、被其他視窗蓋住都不會被壓到後面
+  chatWin.setAlwaysOnTop(true, 'screen-saver');
   chatWin.loadURL('bearbao://app/src/desk.html');
   chatWin.on('closed', () => { chatWin = null; chatMini = false; chatMax = false; });
   return chatWin;
@@ -551,6 +569,7 @@ function begin() {
   setInterval(loop, 33);
   setInterval(() => { try { pollWindows(); } catch (e) { log('視窗輪詢失敗', e); } }, 400);
   setInterval(() => { try { pollForeground(); } catch (e) { log('前景輪詢失敗', e); } }, 1000);
+  setInterval(() => { try { keepOnTop(); } catch (e) { log('置頂檢查失敗', e); } }, 3000);
   setInterval(() => { try { checkAway(); } catch (e) { log('離開偵測失敗', e); } }, 15000);
   setInterval(() => { try { everyMinute(); } catch (e) { log('定時提醒失敗', e); } }, 60000);
 

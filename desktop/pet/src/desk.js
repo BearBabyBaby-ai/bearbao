@@ -422,7 +422,13 @@
           const r = document.createElement('tr');
           r.title = '點一下查看';
           row.forEach((v, c) => { const cell = document.createElement(c === 0 ? 'th' : 'td'); cell.textContent = v; r.appendChild(cell); });
-          r.addEventListener('click', () => { const cmd = (b.cmds || [])[i]; if (cmd) { input.value = cmd; form.requestSubmit(); } });
+          r.addEventListener('click', () => {
+            const cmd = (b.cmds || [])[i];
+            if (!cmd) return;
+            // 免稅卡：日期先填好，等輸入航班、離境時間（即時預覽）
+            if (/^免稅卡 /.test(cmd)) { input.value = cmd.replace(/^免稅卡 \d{4}\//, '免稅卡 ') + ' '; input.focus(); scheduleLive(); return; }
+            input.value = cmd; form.requestSubmit();
+          });
           t.appendChild(r);
         });
         const hint = document.createElement('div');

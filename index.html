@@ -7843,12 +7843,9 @@ if (window.bearDesktop) {
       const ev = await dayItems([key]);
       if (ev.cal.length) rows.push(['月曆', ev.cal.map(it => itemLine(it, [key])).join('\n'), `${key} 月曆`]);
       if (ev.act.length) rows.push(['活動', ev.act.map(it => itemLine(it, [key])).join('\n'), `${key} 活動`]);
-      if (key === todayKey()) {
-        const st = await flightData();
-        if (st && (st.arrival.length || st.departure.length)) {
-          const late = st.arrival.filter(r => /Delayed|Cancelled/.test(r.status.className)).length;
-          rows.push(['航班', `來程 ${st.arrival.length} 班、回程 ${st.departure.length} 班${late ? `（延誤／取消 ${late} 班）` : ''}`, '當前航班']);
-        }
+      if (key >= todayKey()) {
+        rows.push(['航班', '松山、台中、嘉義、台南、高雄 → 澎湖', `${key} 航班 選航線`]);
+        rows.push(['免稅卡', '輸入航班、離境時間產生免稅卡', `免稅卡 ${key}`]);
       }
       if (await ensureTide()) {
         const info = tideDayInfo(key);
@@ -7860,8 +7857,6 @@ if (window.bearDesktop) {
       try {
         if (!forecastRows) forecastRows = await fetchForecastRows();
         if (TIDE_PLACES.some(p => forecastDay(forecastRows, p, key))) rows.push(['潮汐', ['奎壁山', ...TIDE_PLACES].join('、'), `${key} 潮汐 選地點`]);
-        const cw = chixiDay(forecastRows, key);
-        if (cw) rows.push(['池西岩瀑建議觀賞', cw.length ? cw.join('\n') : '08:00–17:00 之間沒有建議時段', `${key} 西嶼 潮汐`]);
       } catch (_) { /* 潮汐讀取失敗就不列 */ }
       try {
         const name = Wx.areas.includes(Wx.area) ? Wx.area : '馬公市';
@@ -7895,9 +7890,9 @@ if (window.bearDesktop) {
       const ev = await dayItems(r.days);
       if (ev.cal.length) rows.push(['月曆', ev.cal.map(it => itemLine(it, r.days)).join('\n'), `${span} 月曆`]);
       if (ev.act.length) rows.push(['活動', ev.act.map(it => itemLine(it, r.days)).join('\n'), `${span} 活動`]);
-      if (r.days.includes(todayKey())) {
-        const st = await flightData();
-        if (st && (st.arrival.length || st.departure.length)) rows.push(['航班（今天）', `來程 ${st.arrival.length} 班、回程 ${st.departure.length} 班`, '當前航班']);
+      if (r.to >= todayKey()) {
+        rows.push(['航班', `去程 ${md(r.from)}、回程 ${md(r.to)}：松山、台中、嘉義、台南、高雄 ⇄ 澎湖`, `${span} 航班 選航線`]);
+        rows.push(['免稅卡', `離境 ${md(r.to)}：輸入航班、離境時間產生免稅卡`, `免稅卡 ${r.to}`]);
       }
       if (await ensureTide()) {
         const n = r.days.filter(k => tideDayInfo(k).hasData).length;
@@ -7907,8 +7902,6 @@ if (window.bearDesktop) {
         if (!forecastRows) forecastRows = await fetchForecastRows();
         const n = r.days.filter(k => TIDE_PLACES.some(p => forecastDay(forecastRows, p, k))).length;
         if (n) rows.push(['潮汐', `${['奎壁山', ...TIDE_PLACES].join('、')}（${cnt(n)}）`, `${span} 潮汐 選地點`]);
-        const cw = r.days.map(k => [k, chixiDay(forecastRows, k)]).filter(([, w]) => w && w.length);
-        if (cw.length) rows.push(['池西岩瀑建議觀賞', cw.map(([k, w]) => `${k.slice(5)}　${w.join('、')}`).join('\n'), `${span} 西嶼 潮汐`]);
       } catch (_) { /* 潮汐讀取失敗就不列 */ }
       try {
         const name = Wx.areas.includes(Wx.area) ? Wx.area : '馬公市';
@@ -7939,13 +7932,23 @@ if (window.bearDesktop) {
         { type: 'pick', head: ['項目', '內容'], rows: rows.map(x => x.slice(0, 2)), cmds: rows.map(x => x[2]) }
       ] };
     }
+    // 二級選單：日期總覽點「航班」後，先列出航線，點一條再查班次與座位（日期區段＝來回，立榮驗證碼一段一次）
+    function pickRoute(when) {
+      const parts = when.split('-').map(k => k.trim()).filter(Boolean);
+      const show = parts.map(k => `${k.slice(-5)}（${'日一二三四五六'[new Date(keyToUTC(k.length > 5 ? k : `${todayKey().slice(0, 4)}/${k}`)).getUTCDay()]}）`).join('–');
+      const list = ['松山', '台中', '嘉義', '台南', '高雄'].map(c => [parts.length > 1 ? `${c} ⇄ 澎湖` : `${c} → 澎湖`, `${when} ${c}`]);
+      return { blocks: [
+        { type: 'title', text: `${show}航班，點要查詢的航線` },
+        { type: 'pick', head: ['查詢航線'], rows: list.map(x => [x[0]]), cmds: list.map(x => x[1]) }
+      ] };
+    }
     // 二級選單：日期總覽點「天氣」「潮汐」後，先列出查詢地點，點一個再查
     function pickPlace(s) {
       const base = s.replace(/\s*選地點$/, '').trim();
       const isWx = /天氣$/.test(base), when = base.replace(/\s*(?:天氣|潮汐)$/, '').trim();
       const show = when.split('-').map(k => `${k.slice(5)}（${'日一二三四五六'[new Date(keyToUTC(k)).getUTCDay()]}）`).join('–');
       const list = isWx ? Wx.areas.map(a => [a, `${when} ${a} 天氣`])
-        : [...['奎壁山', ...TIDE_PLACES].map(p => [p, `${when} ${p} 潮汐`]), ['全部地點', `${when} 潮汐`]];
+        : [...['奎壁山', ...TIDE_PLACES].map(p => [p, `${when} ${p} 潮汐`]), ['全部地點', `${when} 全部 潮汐`]];
       return { blocks: [
         { type: 'title', text: `${show}${isWx ? '天氣' : '潮汐'}，點要查詢的${isWx ? '區域' : '地點'}` },
         { type: 'pick', head: [isWx ? '查詢區域' : '查詢地點'], rows: list.map(x => [x[0]]), cmds: list.map(x => x[1]) }
@@ -8436,10 +8439,34 @@ if (window.bearDesktop) {
         // 查機位：「12/02-12/04 台北>澎湖 4位」「11/28 松山 2人 機位」（台灣本島 → 澎湖；只查航空公司官網）
         const seatRoute = /(?:台北|臺北|松山|台中|臺中|嘉義|台南|臺南|高雄)\s*[>＞→\-－~～到至]\s*澎湖/.test(s);
         const seatShort = /\d{1,2}\s*[\/／月]\s*\d{1,2}/.test(s) && /(?:台北|臺北|松山|台中|臺中|嘉義|台南|臺南|高雄)/.test(s) && /\d\s*(?:人|位)/.test(s);   // 「12/02-12/04 台北 4位」
-        if (seatRoute || seatShort || /機位|座位|有位|空位/.test(s)) {
+        // 日期＋本島地點（12/08 高雄、12/08-12/10 高雄）、日期＋航班（12/08 航班、12/08 高雄 航班）：查那幾天的班次與座位
+        // 只打今天的「航班」還是今天的即時航班；有時間或班號（免稅卡 11/16 高雄 AE361 10:00）不算
+        const LAND_RE = /台北|臺北|松山|台中|臺中|嘉義|台南|臺南|高雄/, FLY_RE = /航班|班機|飛機|班次/;
+        const dateIn = /\d{1,2}\s*[\/／月]\s*\d{1,2}|今天|明天|後天/.test(s);
+        const cardLike = /\d{1,2}\s*[:：]\s*\d{2}/.test(s) || /(?:^|[^A-Za-z])(?:AE|B7|DA|MDA|UIA|DAC)\s*-?\d{2,4}/i.test(s);
+        let seatDate = false;
+        if (dateIn && !cardLike && !WX_RE.test(s) && (LAND_RE.test(s) || FLY_RE.test(s))) {
+          const rr = takeRange(s), dd = rr ? null : takeDate(s);
+          if (rr && rr.bad) return '日期不正確，請再確認一次';
+          const onlyToday = !rr && dd && dd.given && ahead(dd) === todayKey();
+          // 日期＋航班（沒寫航線）：先列航線
+          if (!LAND_RE.test(s) && (!onlyToday || /選航線/.test(s)) && !/機位|座位|有位|空位|\d\s*(?:人|位)/.test(s)) return pickRoute(rr ? `${rr.from}-${rr.to}` : ahead(dd));
+          // 今天＋航線（沒寫人數、機位）：那條航線今天的即時航班動態
+          const wantSeat = /機位|座位|有位|空位|\d\s*(?:人|位)/.test(s);
+          if (onlyToday && LAND_RE.test(s) && !wantSeat) {
+            const st = await flightData();
+            if (!st) return '航班資料讀取失敗，請確認網路後再試一次';
+            const city = [['台北', /松山|台北|臺北/], ['台中', /台中|臺中/], ['嘉義', /嘉義/], ['台南', /台南|臺南/], ['高雄', /高雄/]].find(([, re]) => re.test(s));
+            const list = st.arrival.filter(r => city[1].test(placeName(r.place)));
+            if (!list.length) return `今天沒有${city[0]}抵達澎湖的班次`;
+            return arrTable(`今天 ${city[0]} → 澎湖 即時航班`, list);
+          }
+          seatDate = LAND_RE.test(s) || !onlyToday;
+        }
+        if (seatRoute || seatShort || seatDate || /機位|座位|有位|空位/.test(s)) {
           const fromKey = [['TSA', /松山|台北|臺北/], ['RMQ', /台中|臺中/], ['CYI', /嘉義/], ['TNN', /台南|臺南/], ['KHH', /高雄/]].find(([, re]) => re.test(s));
           const n = Math.min(4, Math.max(1, Number((s.match(/(\d)\s*(?:人|位|張)/) || [])[1]) || 1));
-          const t = s.replace(/\d\s*(?:人|位|張)/, ' ').replace(/(?:台北|臺北|松山|台中|臺中|嘉義|台南|臺南|高雄)\s*[>＞→\-－~～到至]\s*澎湖/, ' ').replace(/台北|臺北|松山|台中|臺中|嘉義|台南|臺南|高雄|機位|座位|有位|空位/g, ' ');
+          const t = s.replace(/\d\s*(?:人|位|張)/, ' ').replace(/(?:台北|臺北|松山|台中|臺中|嘉義|台南|臺南|高雄)\s*[>＞→\-－~～到至]\s*澎湖/, ' ').replace(/台北|臺北|松山|台中|臺中|嘉義|台南|臺南|高雄|機位|座位|有位|空位|航班|班機|飛機|班次/g, ' ');
           const r = takeRange(t);
           if (r && r.bad) return '日期不正確，請再確認一次';
           let days = r ? r.days : null;
@@ -8536,6 +8563,9 @@ if (window.bearDesktop) {
         if (WX_RE.test(s)) {
           const r = takeRange(s);
           if (r && r.bad) return '日期不正確，請再確認一次';
+          // 有寫日期、沒寫鄉市：先列鄉市
+          const dateTyped = /\d{1,2}\s*[\/／月]\s*\d{1,2}/.test(s), areaTyped = WX_AREA.some(([w]) => s.includes(w));
+          if (dateTyped && !areaTyped) return pickPlace(`${r ? `${r.from}-${r.to}` : d.key} 天氣 選地點`);
           if (r) return await weatherRange(s, r);
           return await weather(s, d.key, !d.given || /今天|明天|後天|昨天/.test(s));
         }
@@ -8547,6 +8577,8 @@ if (window.bearDesktop) {
           if (r && r.bad) return '日期不正確，請再確認一次';
           const only = ['奎壁山', ...TIDE_PLACES].filter(p => s.includes(p));
           if (isSplit) return r ? await tideRange(r) : await tide(ahead(d));
+          // 有寫日期、沒寫地點：先列地點（點「全部地點」才全部列）
+          if (!only.length && !/全部/.test(s) && /\d{1,2}\s*[\/／月]\s*\d{1,2}/.test(s)) return pickPlace(`${r ? `${r.from}-${r.to}` : ahead(d)} 潮汐 選地點`);
           return r ? await tidesRange(r, only) : await tides(ahead(d), only);
         }
         // 元宵路線推薦（2027澎湖元宵）：「元宵路線推薦」「元宵路線」「元宵推薦」五條全部；
@@ -8592,7 +8624,39 @@ if (window.bearDesktop) {
         return '⚠️ ' + (err && err.message ? err.message : '處理失敗，請再試一次');
       }
     }
-    return { run };
+    // 表格結果都附發表用文字（分海、潮汐、天氣、月曆、活動、航班…）；已經有文字複製、發表用TXT、驗證碼的不再加
+    function pubOf(res) {
+      if (!res || typeof res !== 'object' || !Array.isArray(res.blocks)) return res;
+      const bs = res.blocks;
+      if (bs.some(b => ['copy', 'uba', 'pick', 'dm', 'pub'].includes(b.type)) || (res.files && res.files.length) || res.copy) return res;
+      const tables = bs.filter(b => b.type === 'table' && Array.isArray(b.head) && Array.isArray(b.rows));
+      if (!tables.length) return res;
+      const one = v => String(v ?? '').replace(/\n/g, '、').trim();
+      const ok = v => { const t = one(v); return t && t !== '—'; };
+      const title = (bs.find(b => b.type === 'title') || {}).text || '';
+      const parts = tables.map(tb => {
+        const head = tb.head.map(h => String(h).replace(/\n/g, ''));
+        const first = head.findIndex(h => /^\d{2}\/\d{2}/.test(h));
+        let out = [];
+        if (first > 0) {
+          // 每天一欄：一天一段
+          for (let j = first; j < head.length; j++) {
+            const ls = tb.rows.map(r => [r.slice(0, first).map(one).filter((x, i, a) => x && a.indexOf(x) === i).join(' '), r[j]]).filter(([, v]) => ok(v)).map(([k, v]) => `${k}：${one(v)}`);
+            if (ls.length) out.push([head[j], ...ls].join('\n'));
+          }
+        } else {
+          out = tb.rows.map(r => {
+            if (head.length === 2) return `${one(r[0])}：${one(r[1])}`;
+            return [one(r[0]), ...r.slice(1).map((v, i) => ok(v) ? `${head[i + 1]}：${one(v)}` : '').filter(Boolean)].join('\n');
+          });
+          if (head.length === 2) out = [out.join('\n')];
+        }
+        (tb.foot || []).forEach(f => out.push(`${one(f[0])}：${f.slice(1).map(one).filter(Boolean).join(' ')}`));
+        return (tb.title && tb.title !== title ? `【${tb.title}】\n` : '') + out.join('\n\n');
+      });
+      return Object.assign({}, res, { blocks: bs.concat([{ type: 'copy', label: '📋 發表用文字', text: `${title}\n\n${parts.join(SEP)}`.trim() + '\n' }]) });
+    }
+    return { run: async (text, opts) => pubOf(await run(text, opts)) };
   })();
 }
   const Native = (() => {
