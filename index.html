@@ -7319,6 +7319,50 @@ if (window.bearDesktop) {
     };
     const dayWins = list => (list || []).map(clipDay).filter(Boolean);
 
+    // 分海發表用文字：照「摩西分海時刻產生器」的下載文字（預計分海約為＝參考時間前後 15～20 分鐘、建議可行走時間取最後一段）
+    function splitRange(t, i) {
+      const v = String(t || '').trim();
+      if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(v)) return '';
+      let seed = 0; const src = v + i;
+      for (let k = 0; k < src.length; k++) seed += src.charCodeAt(k);
+      const rnd = salt => { const x = Math.sin(seed + salt) * 10000; return Math.floor((x - Math.floor(x)) * 6) + 15; };
+      const [hh, mm] = v.split(':').map(Number), tot = hh * 60 + mm;
+      const f = m => `${String((Math.floor(m / 60) + 24) % 24).padStart(2, '0')}:${String((m % 60 + 60) % 60).padStart(2, '0')}`;
+      return `${f(tot - rnd(1.1))}~${f(tot + rnd(2.2))}`;
+    }
+    function splitPub(keys) {
+      const blocks = keys.map((k, i) => {
+        const info = tideDayInfo(k);
+        const seps = info.hasData ? info.points.filter(p => p.type === 'sep').map(p => hm2(p.t)).filter(inDay).sort() : [];
+        const walks = info.hasData ? dayWins(info.safety).map(w => w.replace(/\s*-\s*/, '~')) : [];
+        return `日期：${k.slice(5)}\n預計分海約為：${seps.length ? splitRange(seps[seps.length - 1], i) : ''}\n建議可行走時間：${walks.length ? walks[walks.length - 1] : ''}`;
+      });
+      return `🎨 特色景點：※北寮奎壁山-摩西分海※
+---------------------
+
+${blocks.join('\n\n')}
+
+※摩西分海受地形、天候影響，上述時間為參考時間~須以當天現場實際分海情況為準~※
+
+北寮奎壁山GPS引導：https://goo.gl/maps/XWNV6VK8rY8RMTap7
+
+※請依照現場管制人員指示，以策安全，謝謝您。
+※上述分海時間/合海時間-正負值誤差約25~40分鐘，分海/合海情況均需以北寮奎壁山現場實際情況為準
+※步道是否可行走需以現場管理人員公告立旗顏色為準~
+
+觀看奎壁山-摩西分海需知道的注意事項：
+1.最理想的踏浪時間是步道開啟的時間約加20~25分鐘，通往赤嶼的步道才會幾乎完全開啟
+
+2.務必於要在漲潮時間前回到岸上，因為漲潮的速度是想像不到的快，所以提早離開以免發生危險
+
+3.通往赤嶼的步道約莫300公尺，但步道上佈滿了大大小小的玄武岩，走起來特別困難，因此要花上一段時間才能抵達赤嶼
+
+4.由於步道長時間浸泡在海水底下，很多石頭都長滿青苔，提醒各位在走的時候要小心以免滑倒。
+
+5.為安全起見，請依照現場工作人員指示，請勿私自前往步行。
+`;
+    }
+
     // 「11/15 分海」：奎壁山分海，用表格
     async function tide(key) {
       if (!(await ensureTide())) return '分海資料讀取失敗，請確認網路後再試一次';
@@ -7337,7 +7381,8 @@ if (window.bearDesktop) {
           ['乾潮', join(of('lo'))],
           ['安全通行', join(dayWins(info.safety))],
           ['日出／日沒', `${info.sunrise}／${info.sunset}`]
-        ] }
+        ] },
+        { type: 'copy', label: '📋 發表用文字', text: splitPub([key]) }
       ] };
     }
 
@@ -7361,7 +7406,8 @@ if (window.bearDesktop) {
           row('乾潮', of('lo')),
           row('安全通行', i => join(dayWins(i.safety))),
           row('日出／日沒', i => `${i.sunrise}\n${i.sunset}`)
-        ] }
+        ] },
+        { type: 'copy', label: '📋 發表用文字', text: splitPub(r.days) }
       ] };
     }
 
