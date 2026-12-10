@@ -7559,7 +7559,7 @@ ${blocks.join('\n\n')}
     // 查帳時舊紀錄的旅遊支出併到一般類別算（只改顯示，紀錄本身不動）
     // 查帳的自然問法：問到花費、支出就是查帳（句子最後是金額的還是記帳）
     const LEDGER_Q = /查帳|帳目|最大筆|哪一?筆|花費|花了|花多少|花得|花最|花比較|花太多|花掉|花在|花去|花錢|支出|開銷|開支|消費|用了多少|用掉/;
-    const LED_FILLER = /查帳|帳目|花費|花了|花掉|花在|花去|花錢|花得|花最|花比較|花太多|花|支出|開銷|開支|消費|用了|用掉|多少錢|多少|最多|最少|比較多|太多|最貴|最大筆|最高|單筆|排行|排名|哪一天|哪幾天|哪天|每天|每日|天天|幾號|哪一筆|哪筆|哪一類|哪類|哪一項|哪項|哪些|哪個|什麼|甚麼|啥|類別|分類|東西|總共|一共|錢|的|了|在|是|我|呢|嗎|有|最|多|上面|上/g;
+    const LED_FILLER = /查帳|帳目|花費|花了|花掉|花在|花去|花錢|花得|花最|花比較|花太多|花|支出|開銷|開支|消費|用了|用掉|多少錢|多少|最多|最少|比較多|太多|最貴|最大筆|最高|單筆|排行|排名|哪一天|哪幾天|哪天|每天|每日|天天|幾號|最少|得少|比較少|少|哪一筆|哪筆|哪一類|哪類|哪一項|哪項|哪些|哪個|什麼|甚麼|啥|類別|分類|東西|總共|一共|錢|的|了|在|是|我|呢|嗎|有|最|多|上面|上/g;
     const LED_MERGE = { '旅遊支出-交通': '交通', '旅遊支出-住宿': '居家', '旅遊支出-吃食': '餐飲日用' };
     const catOf = l => { const c = String(l['類別'] || '').trim() || '其他'; return LED_MERGE[c] || c; };
     async function ledgerQuery(s) {
@@ -7578,16 +7578,21 @@ ${blocks.join('\n\n')}
       if (/哪天|哪一天|哪幾天|每天|每日|天天|幾號/.test(s)) {
         const byDay = new Map();
         pick(outsOf(inP)).forEach(x => { const o = byDay.get(x.k) || { v: 0, n: 0 }; o.v += ledAmt(x.l); o.n += 1; byDay.set(x.k, o); });
-        const days = [...byDay.entries()].sort((a, b) => b[1].v - a[1].v || a[0].localeCompare(b[0]));
-        const t = `${p.label}${kw ? ` ${kw}` : ''} 每天支出（多到少）`;
+        // 有日期的一律照日期排；問哪天花最多／最少，另外在表格上面寫出是哪一天
+        const days = [...byDay.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+        const t = `${p.label}${kw ? ` ${kw}` : ''} 每天支出`;
         if (!days.length) return `${p.label}${kw ? ` ${kw}` : ''} 沒有支出紀錄`;
         const total = days.reduce((a, [, o]) => a + o.v, 0), cnt = days.reduce((a, [, o]) => a + o.n, 0);
-        return { blocks: [{ type: 'title', text: t }, { type: 'table', title: t, head: ['日期', '金額', '筆數'], rows: days.map(([k, o]) => [wk(k), `$${money(o.v)}`, `${o.n} 筆`]), styles: days.map((_, i) => { const [a, b] = tint(i); return [a, b, b]; }), foot: [['合計', `$${money(total)}`, `${cnt} 筆`]], copyBtn: true }] };
+        const lo = /最少|花得少|比較少/.test(s), hiQ = /最多|得多|比較多|太多/.test(s);
+        const best = (lo || hiQ) ? days.reduce((a, b) => (lo ? b[1].v < a[1].v : b[1].v > a[1].v) ? b : a) : null;
+        const head = best ? [{ type: 'title', text: `花${lo ? '最少' : '最多'}的是 ${wk(best[0])}：$${money(best[1].v)}（${best[1].n} 筆）` }] : [];
+        return { blocks: [...head, { type: 'title', text: t }, { type: 'table', title: t, head: ['日期', '金額', '筆數'], rows: days.map(([k, o]) => [wk(k), `$${money(o.v)}`, `${o.n} 筆`]), styles: days.map((_, i) => { const [a, b] = tint(i); return [a, b, b]; }), foot: [['合計', `$${money(total)}`, `${cnt} 筆`]], copyBtn: true }] };
       }
       // 最貴的、最大筆、花最多的是哪筆：單筆支出（多到少，前 10 筆）
       if (/最貴|最大筆|最高|單筆|哪筆|哪一筆|排行|排名/.test(s)) {
-        const top = pick(outsOf(inP)).sort((a, b) => ledAmt(b.l) - ledAmt(a.l) || a.k.localeCompare(b.k)).slice(0, 10);
-        const t = `${p.label}${kw ? ` ${kw}` : ''} 單筆支出（多到少）`;
+        // 挑金額最高的 10 筆，列出來照日期排
+        const top = pick(outsOf(inP)).sort((a, b) => ledAmt(b.l) - ledAmt(a.l) || a.k.localeCompare(b.k)).slice(0, 10).sort((a, b) => a.k.localeCompare(b.k) || String(a.l.ID || '').localeCompare(String(b.l.ID || '')));
+        const t = `${p.label}${kw ? ` ${kw}` : ''} 金額最高的 ${top.length} 筆支出`;
         if (!top.length) return `${p.label}${kw ? ` ${kw}` : ''} 沒有支出紀錄`;
         return { blocks: [{ type: 'title', text: t }, { type: 'table', title: t, head: ['日期', '金額', '店家／備註', '類別'], rows: top.map(x => [x.k, `$${money(ledAmt(x.l))}`, [x.l['項目'], x.l['備註']].map(v => String(v || '').trim()).filter(Boolean).join('・') || '—', catOf(x.l)]), styles: top.map((_, i) => { const [a, b] = tint(i); return [a, b, b, b]; }), copyBtn: true }] };
       }
