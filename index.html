@@ -4693,6 +4693,7 @@ const Cal = (() => {
     get loaded() { return loaded; },
     get error() { return error; },
     all: () => items.filter(it => !isHidden(it)),
+    every: () => items.slice(),   // 包含月曆設定隱藏的類別（熊寶工作中直接問生日、節日時用）
     itemsOn: key => itemsOn(key, items.filter(it => !isHidden(it) && !(isExpired(it) && it.src !== 'expense'))),
     shownInCell, spanOf, colorOf,
     onShown() { load(); render(); },
@@ -7960,7 +7961,7 @@ ${blocks.join('\n\n')}
       try { if (typeof Cal !== 'undefined' && Cal.load) await Cal.load(); } catch (_) { return { cal: [], act: [] }; }
       // 直接問節日、生日、搶票時，月曆設定隱藏的類別也要列
       const hidden = it => (!showAll && (CFG.calendarHidden || []).includes(it.cat)) || it.cat === '縣府政策';
-      const list = (typeof Cal !== 'undefined' ? Cal.all() : []).filter(it => it.src !== 'expense' && it.cat !== '元宵活動' && !hidden(it) && days.some(k => onDayItem(it, k)))
+      const list = (typeof Cal !== 'undefined' ? (showAll && Cal.every ? Cal.every() : Cal.all()) : []).filter(it => it.src !== 'expense' && it.cat !== '元宵活動' && !hidden(it) && days.some(k => onDayItem(it, k)))
         .map(it => ({ it, k: days.find(k => onDayItem(it, k)) || '' })).sort((a, b) => a.k.localeCompare(b.k) || String(a.it.time || '').localeCompare(String(b.it.time || ''))).map(x => x.it);   // 照落在這段期間的日期排
       return { cal: list.filter(it => it.src !== 'activity'), act: list.filter(it => it.src === 'activity') };
     }
@@ -7971,17 +7972,17 @@ ${blocks.join('\n\n')}
     };
     const itemLine = (it, days) => [itemWhen(it, days), plainText(it.name)].filter(Boolean).join('　');
     // 「11/24 月曆」「11/24-11/27 活動」：列表格
-    async function dayItemsTable(days, kind, regions = [], only = '') {
+    async function dayItemsTable(days, kind, regions = [], only = '', who = '') {
       const { cal: cal0, act } = await dayItems(days, !!only);
       // 只問生日、節日、搶票：只列那一種
       const ONLY = { 生日: it => /生日/.test(`${it.cat} ${it.name}`), 節日: it => it.cat === '節日', 搶票: it => it.cat === '機票搶票' };
-      const cal = only && ONLY[only] ? cal0.filter(ONLY[only]) : cal0;
+      const cal = (only && ONLY[only] ? cal0.filter(ONLY[only]) : cal0).filter(it => !who || plainText(it.name).includes(who));
       const short = regions.map(r => r.slice(0, 2));
       const inArea = it => !short.length || short.some(w => [it.place, it.unit, it.name, it.content].join(' ').includes(w));
       let list = (kind === '活動' ? act : kind === '提醒' ? cal.filter(it => it.src === 'remind') : cal).filter(it => kind !== '活動' || inArea(it));
       const yy = k => k.slice(0, 4) === todayKey().slice(0, 4) ? md(k) : k;
       const span = days.length > 1 ? `${yy(days[0])}–${yy(days[days.length - 1])}` : yy(days[0]);
-      const label = kind === '活動' ? '活動' : kind === '提醒' ? '重要提醒' : only === '搶票' ? '機票搶票' : only || '月曆';
+      const label = kind === '活動' ? '活動' : kind === '提醒' ? '重要提醒' : only === '搶票' ? '機票搶票' : only ? `${who}${only}` : '月曆';
       const rows = list.map(it => [days.length > 1 || it.time ? itemWhen(it, days) || '—' : '整天', plainText(it.name), it.cat || '', kind === '活動' ? (it.place || it.unit || '') : (it.range || it.content || '')]);
       // 問活動：元宵活動也一起列（同一個活動一列，寫參加廟宇間數）
       if (kind === '活動' && (await places())) {
@@ -8689,8 +8690,14 @@ ${blocks.join('\n\n')}
       rest = d.given ? d.rest : rest;
       const regions = regionsIn(rest);
       rest = rest.replace(/澎湖|(?:馬公|湖西|白沙|西嶼|望安|七美)(?:市|鄉)?/g, '').replace(/\s+/g, '');
+      // 明年、今年（例如明年有誰生日）：整年
+      const yr = /明年/.test(rest) ? 'next' : /今年/.test(rest) ? 'this' : '';
+      rest = rest.replace(/明年|今年/g, '');
+      // 老媽生日、熊熊生日：生日加名字，只列那個人的生日
+      let who = '';
+      if (/生日/.test(rest)) { who = rest.replace(/生日|的|有|誰|是|哪一天|哪天|幾月幾號|幾號|幾月|什麼時候|何時|嗎|呢|要|我|你|全部|所有|還|快到|到了/g, ''); if (who) rest = rest.replace(who, ''); }
       // 先找出問的是哪一種（關鍵字整個拿掉），剩下的只能是口語贅字，才算是在問這一種
-      const FILL = /的|有|全部|所有|要|我|你|什麼|甚麼|啥|嗎|呢|哪些|一下|需要|記得|該|誰|幾個|多少|看看/g;
+      const FILL = /的|有|全部|所有|要|我|你|什麼時候|何時|哪一天|哪天|幾月幾號|幾號|幾月|什麼|甚麼|啥|嗎|呢|哪些|一下|需要|記得|該|誰|幾個|多少|看看|是|還|快到|到了/g;
       const only0 = (re) => { const m = rest.match(re); return m && !rest.replace(re, '').replace(FILL, '') ? m[0] : ''; };
       const kind = only0(/重要資訊|重要提醒|重要事項|重要的事|提醒事項|提醒|待辦事項|待辦|代辦事項|代辦|備忘錄|備忘/g) ? '提醒'
         : only0(/活動資訊|活動訊息|活動消息|節慶活動|節日活動|節慶|祭典|慶典|活動/g) ? '活動'
@@ -8699,11 +8706,12 @@ ${blocks.join('\n\n')}
       const t = todayKey();
       const only = /生日/.test(rest) ? '生日' : /節日|假日|連假|放假/.test(rest) ? '節日' : /搶票/.test(rest) ? '搶票' : '';
       let days;
-      if (r) days = r.days;
+      if (yr) { const y0 = Number(t.slice(0, 4)) + (yr === 'next' ? 1 : 0); days = []; for (let k = yr === 'next' ? `${y0}/01/01` : t; k <= `${y0}/12/31`; k = addDays(k, 1)) days.push(k); }
+      else if (r) days = r.days;
       else if (d.given) days = [ahead(d)];
       // 沒寫時間：生日看一年內、節日和搶票看 90 天內、活動 7 天、其他 31 天
       else { days = []; const n = only === '生日' ? 366 : only ? 90 : kind === '活動' ? 7 : 31; for (let i = 0; i < n; i++) days.push(addDays(t, i)); }
-      return { kind, days, regions, only };
+      return { kind, days, regions, only, who };
     }
     // ── 電影、影集、偶像劇在澎湖的拍攝地點（和澎湖電影場景之旅同一份資料，開啟時直接讀，不存裝置） ──
     const FILM_RE = /電影|影集|偶像劇|連續劇|電視劇|拍攝|取景|拍片|劇組|場景/;
@@ -8931,7 +8939,7 @@ ${blocks.join('\n\n')}
           if (a) return a;
         }
         const intent = !/元宵|乞龜/.test(s) ? intentOf(s) : null;
-        if (intent) return await dayItemsTable(intent.days, intent.kind, intent.regions, intent.only);
+        if (intent) return await dayItemsTable(intent.days, intent.kind, intent.regions, intent.only, intent.who);
         // 查機位：「12/02-12/04 台北>澎湖 4位」「11/28 松山 2人 機位」（台灣本島 → 澎湖；只查航空公司官網）
         const seatRoute = /(?:台北|臺北|松山|台中|臺中|嘉義|台南|臺南|高雄)\s*[>＞→\-－~～到至]\s*澎湖/.test(s);
         const seatShort = /\d{1,2}\s*[\/／月]\s*\d{1,2}/.test(s) && /(?:台北|臺北|松山|台中|臺中|嘉義|台南|臺南|高雄)/.test(s) && /\d\s*(?:人|位)/.test(s);   // 「12/02-12/04 台北 4位」
