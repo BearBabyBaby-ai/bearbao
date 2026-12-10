@@ -7522,6 +7522,8 @@ ${blocks.join('\n\n')}
         const k = `${m[1] || y}/${pad2(m[2])}/${pad2(m[3])}`;
         return one(m[1] ? k : past(k));
       }
+      // 最近、這幾天、近期：今天往前 7 天
+      if ((m = t.match(/最近|近期|近日|這幾天|這陣子/))) { const f = addDays(today, -6); return { from: f, to: today, label: `${f}－${today.slice(5)}（最近 7 天）`, rest: t.replace(m[0], ' ') }; }
       // 這個月、本月：整個月；這週、本週：週一到週日
       if ((m = t.match(/(?:這|本)\s*(?:個)?\s*月/))) { const ym = today.slice(0, 7); return { from: `${ym}/01`, to: `${ym}/31`, label: `${ym}（本月）`, month: ym, rest: t.replace(m[0], ' ') }; }
       if ((m = t.match(/(?:這|本)\s*(?:個)?\s*(?:週|周|星期|禮拜)/))) { const d0 = new Date(keyToUTC(today)).getUTCDay(), f = addDays(today, d0 === 0 ? -6 : 1 - d0), e = addDays(f, 6); return { from: f, to: e, label: `${f}－${e.slice(5)}（本週）`, rest: t.replace(m[0], ' ') }; }
@@ -7540,6 +7542,9 @@ ${blocks.join('\n\n')}
       return { from: `${ym}/01`, to: `${ym}/31`, label: `${ym}（本月）`, month: ym, rest: t };
     }
     // 查帳時舊紀錄的旅遊支出併到一般類別算（只改顯示，紀錄本身不動）
+    // 查帳的自然問法：問到花費、支出就是查帳（句子最後是金額的還是記帳）
+    const LEDGER_Q = /查帳|帳目|最大筆|哪一?筆|花費|花了|花多少|花得|花最|花比較|花太多|花掉|花在|花去|花錢|支出|開銷|開支|消費|用了多少|用掉/;
+    const LED_FILLER = /查帳|帳目|花費|花了|花掉|花在|花去|花錢|花得|花最|花比較|花太多|花|支出|開銷|開支|消費|用了|用掉|多少錢|多少|最多|最少|比較多|太多|最貴|最大筆|最高|單筆|排行|排名|哪一天|哪幾天|哪天|每天|每日|天天|幾號|哪一筆|哪筆|哪一類|哪類|哪一項|哪項|哪些|哪個|什麼|甚麼|啥|類別|分類|東西|總共|一共|錢|的|了|在|是|我|呢|嗎|有|最|多|上面|上/g;
     const LED_MERGE = { '旅遊支出-交通': '交通', '旅遊支出-住宿': '居家', '旅遊支出-吃食': '餐飲日用' };
     const catOf = l => { const c = String(l['類別'] || '').trim() || '其他'; return LED_MERGE[c] || c; };
     async function ledgerQuery(s) {
@@ -7548,8 +7553,29 @@ ${blocks.join('\n\n')}
       const all = ((Fin.data && Fin.data.ledger) || []).map(l => ({ l, k: dateKeyOf(l['日期']) })).filter(x => x.k);
       const p = ledPeriod(s);
       const inP = all.filter(x => x.k >= p.from && x.k <= p.to).sort((a, b) => a.k.localeCompare(b.k) || String(a.l.ID || '').localeCompare(String(b.l.ID || '')));
-      const kw = p.rest.replace(/查帳|花費|花了多少|花多少|多少錢|多少|的/g, ' ').replace(/\s+/g, ' ').trim();
+      // 自然問法：拿掉問句的字，剩下的才是要查的項目（哪天花最多、什麼花最多、最貴的是哪筆…）
+      const kw = p.rest.replace(LED_FILLER, ' ').replace(/\s+/g, ' ').trim();
       const tint = i => { const [deep, light] = LED_PAL[i % LED_PAL.length]; return [[deep, '#ffffff'], [light, '#000000']]; };
+      const outsOf = list => list.filter(x => x.l['收支'] !== '收入' && ledAmt(x.l) > 0);
+      const catNames0 = new Set(all.map(x => catOf(x.l)));
+      const pick = list => !kw ? list : catNames0.has(kw) ? list.filter(x => catOf(x.l) === kw) : list.filter(x => (String(x.l['項目'] || '') + ' ' + String(x.l['備註'] || '')).includes(kw));
+      // 哪天花最多、每天花多少：每天的支出（多到少）
+      if (/哪天|哪一天|哪幾天|每天|每日|天天|幾號/.test(s)) {
+        const byDay = new Map();
+        pick(outsOf(inP)).forEach(x => { const o = byDay.get(x.k) || { v: 0, n: 0 }; o.v += ledAmt(x.l); o.n += 1; byDay.set(x.k, o); });
+        const days = [...byDay.entries()].sort((a, b) => b[1].v - a[1].v || a[0].localeCompare(b[0]));
+        const t = `${p.label}${kw ? ` ${kw}` : ''} 每天支出（多到少）`;
+        if (!days.length) return `${p.label}${kw ? ` ${kw}` : ''} 沒有支出紀錄`;
+        const total = days.reduce((a, [, o]) => a + o.v, 0), cnt = days.reduce((a, [, o]) => a + o.n, 0);
+        return { blocks: [{ type: 'title', text: t }, { type: 'table', title: t, head: ['日期', '金額', '筆數'], rows: days.map(([k, o]) => [wk(k), `$${money(o.v)}`, `${o.n} 筆`]), styles: days.map((_, i) => { const [a, b] = tint(i); return [a, b, b]; }), foot: [['合計', `$${money(total)}`, `${cnt} 筆`]], copyBtn: true }] };
+      }
+      // 最貴的、最大筆、花最多的是哪筆：單筆支出（多到少，前 10 筆）
+      if (/最貴|最大筆|最高|單筆|哪筆|哪一筆|排行|排名/.test(s)) {
+        const top = pick(outsOf(inP)).sort((a, b) => ledAmt(b.l) - ledAmt(a.l) || a.k.localeCompare(b.k)).slice(0, 10);
+        const t = `${p.label}${kw ? ` ${kw}` : ''} 單筆支出（多到少）`;
+        if (!top.length) return `${p.label}${kw ? ` ${kw}` : ''} 沒有支出紀錄`;
+        return { blocks: [{ type: 'title', text: t }, { type: 'table', title: t, head: ['日期', '金額', '店家／備註', '類別'], rows: top.map(x => [x.k, `$${money(ledAmt(x.l))}`, [x.l['項目'], x.l['備註']].map(v => String(v || '').trim()).filter(Boolean).join('・') || '—', catOf(x.l)]), styles: top.map((_, i) => { const [a, b] = tint(i); return [a, b, b, b]; }), copyBtn: true }] };
+      }
       if (/查帳/.test(s) && !kw) {
         const outs = inP.filter(x => x.l['收支'] !== '收入'), ins = inP.filter(x => x.l['收支'] === '收入');
         const out = outs.reduce((a, x) => a + ledAmt(x.l), 0), inc = ins.reduce((a, x) => a + ledAmt(x.l), 0);
@@ -8762,7 +8788,7 @@ ${blocks.join('\n\n')}
       if (/^(?:更新|更新版本|檢查更新|立即更新|重新整理|重新載入|重整)$/.test(s)) return await selfUpdate();
       try {
         // 查帳、某項花費（熊寶系統才能查；熊寶桌寵獨立版只能查詢、不串財務）
-        if (/查帳|花費$|花了多少$|花多少$|花多少錢$/.test(s)) return QO ? '此工作環境只能查詢，查帳請到熊寶系統' : await ledgerQuery(s);
+        if (LEDGER_Q.test(s) && !/\d\s*(?:元|塊)?$/.test(s)) return QO ? '此工作環境只能查詢，查帳請到熊寶系統' : await ledgerQuery(s);
         // 注音輸入法忘了切中文（例如 njo61u04hk4）：英文字母、數字、聲調鍵混在一起，又不是航班代號、日期、金額
         if (/^[a-z0-9 ,.\/;\-]+$/i.test(s) && (s.match(/[a-z]/gi) || []).length >= 3 && /[a-z][0-9 ]|[0-9][a-z]/i.test(s)
           && !/^(?:(?:AE|B7|DA|MDA|UIA|DAC)\s*-?\d{2,4}|7-?11|711|seven\s*-?\s*eleven)$/i.test(s.trim())) {
