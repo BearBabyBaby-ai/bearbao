@@ -7094,6 +7094,21 @@ const Wx = (() => {
     try { if (h.status === 'fulfilled') hours = hourList(h.value, S); } catch (_) { hours = []; }
     if (!hours.length && OF) hours = omHours(OF);
     omFill(days, hours, OF, OM);
+    // 傍晚以後一週預報從明天開始：今天改用未來 2 天（每 3 小時）剩下的時段補上，問「今天天氣」才不會是尚無資訊
+    const tk = todayKey();
+    if (!days.has(tk)) {
+      let od = null;
+      try { od = OF ? omDays(OF, OM).get(tk) : null; } catch (_) { od = null; }
+      // 晚上 21 點以後沒有今天的時段：用最接近現在的那一格（午夜那格）
+      const hs = od ? [] : (hours.filter(h => h.key === tk).length ? hours.filter(h => h.key === tk) : hours.slice(0, 1));
+      if (od) { try { omFill(new Map([[tk, od]]), [], OF, OM); } catch (_) { /* 略過 */ } days = new Map([[tk, od], ...days]); }
+      else if (hs.length) {
+        const nums = a => a.filter(v => v != null), temps = nums(hs.map(h => h.temp)), feels = nums(hs.map(h => h.feel)), pops = nums(hs.map(h => h.pop));
+        const gusts = nums(hs.map(h => h.gust)), h0 = hs[0];
+        const d = { key: tk, wx: h0.wx, hi: temps.length ? Math.max(...temps) : null, lo: temps.length ? Math.min(...temps) : null, ahi: feels.length ? Math.max(...feels) : null, alo: feels.length ? Math.min(...feels) : null, pop: pops.length ? Math.max(...pops) : null, dir: h0.dir, bft: h0.bft, gust: gusts.length ? Math.max(...gusts) : null, wave: h0.wave || (S.get(tk) || {}).wave || null };
+        days = new Map([[tk, d], ...days]);
+      }
+    }
     return { name, days, hours, sea: S };
   }
   // 現在：涵蓋現在的 3 小時那一格；氣溫用現在這個小時
@@ -7917,8 +7932,10 @@ ${blocks.join('\n\n')}
     /* ── 公務單位（機場、郵局、鄉公所、遊客中心、警察局…）：名稱、類別對到就列 ── */
     async function searchGov(query) {
       if (!(await places())) return null;
-      const words = query.split(/\s+/).filter(w => w.length >= 2 && !REGION_NAMES.some(r => w === r || w === r.slice(0, 2)));
-      if (!words.length) return null;
+      // 公務單位、政府機關：全部列出；澎湖縣政府＝縣政府
+      const all = /公務單位|政府機關|公家機關|機關/.test(query);
+      const words = all ? [] : query.split(/\s+/).map(w => w.replace(/^澎湖縣?(?=\S{2})/, '')).filter(w => w.length >= 2 && !REGION_NAMES.some(r => w === r || w === r.slice(0, 2)));
+      if (!all && !words.length) return null;
       const regs = regionsIn(query);
       const list = allData.filter(d => d.type === GOV_T && (!regs.length || regs.includes(d.region)) && words.every(w => [d.name, (d.raw || {})['類別'], (d.raw || {})['名稱']].join(' ').includes(w)));
       if (!list.length) return null;
@@ -8436,9 +8453,9 @@ ${blocks.join('\n\n')}
       const temp = lo == null || hi == null ? '🌡️ 氣溫 —' : `🌡️ ${lo === hi ? `${hi}°C` : `${lo}～${hi}°C`}，${hi >= 31 ? '很熱，記得防曬、多喝水' : lo <= 15 ? '很冷，外套要穿暖' : lo <= 20 ? '早晚偏涼，帶件外套' : '溫度舒服'}`;
       const wind = `💨 ${Wx.dirOf(d.dir)} ${Wx.bftTxt(d.bft)}${d.gust != null ? `（陣風 ${d.gust} 級）` : ''}，${wb >= 6 || (d.gust ?? 0) >= 8 ? '風很大，騎車要小心' : wb >= 4 ? '風有點大' : '風不大'}`;
       const sea = d.wave ? `🌊 浪高 ${Wx.waveShow(d.wave)}，${rc === 'bad' ? '風浪大，不建議出海喔！' : rc === 'warn' ? '出海要注意風浪' : '海面平穩，適合出海'}` : '🌊 浪高：尚無資訊';
-      const feel = `🥵 體感溫度 ${Wx.feelTxt(d) || '—'}`;
+      const feel = Wx.feelTxt(d) ? `🥵 體感溫度 ${Wx.feelTxt(d)}` : '';   // 沒有體感資料就不列這行
       const lines = /下雨|降雨|帶傘|雨傘/.test(s) ? [head, rain, temp, feel, wind, sea] : /出海|海況|浪況/.test(s) ? [head, sea, wind, feel, rain, temp] : /風浪|風大|浪大|颳風|刮風/.test(s) ? [head, feel, wind, sea, rain, temp] : /冷|熱|穿什麼|外套/.test(s) ? [head, temp, feel, rain, wind, sea] : [head, temp, rain, feel, wind, sea];
-      return lines.join('\n');
+      return lines.filter(Boolean).join('\n');
     }
 
     // 天氣日期區段：和潮汐日期區段一樣，做成一張橫向表格（日期在上面一排）
@@ -8469,10 +8486,21 @@ ${blocks.join('\n\n')}
     // 判斷要做什麼：不用照固定格式，關鍵字在句子任何位置都可以
     // 問句：拿掉問句的字再判斷（午餐吃啥 → 午餐；白沙有啥好玩 → 白沙 景點；明天會分海嗎 → 明天 分海）
     function plain(text) {
-      return String(text || '')
+      let t0 = String(text || '');
+      // 問吃的：早上→早餐、中午→午餐、晚上→晚餐、半夜→宵夜、下午→下午茶；好吃的→美食
+      if (/吃|餓|喝|餐廳/.test(t0)) t0 = t0.replace(/早上/g, '早餐').replace(/中午/g, '午餐').replace(/晚上/g, '晚餐').replace(/半夜|深夜/g, '宵夜').replace(/下午/g, '下午茶');
+      t0 = t0.replace(/好吃的?(?:東西)?|美食店/g, ' 美食 ')
+        .replace(/超商|便利店/g, ' 便利商店 ')
+        .replace(/過年|新年|農曆年/g, ' 春節 ')
+        .replace(/主祀|主神|拜的是/g, ' ').replace(/的(廟|宮|殿|寺)/g, ' $1')
+        .replace(/離島/g, ' 望安 七美 吉貝 鳥嶼 員貝 虎井 桶盤 將軍 花嶼 ')
+        // 位置、聯絡的問法：加油站在哪、機場電話、天后宮地址、附近有什麼 → 只留要找的東西
+        .replace(/在哪裡|在哪邊|在哪|哪裡有|哪邊有|哪裡|怎麼去|怎麼走|的?電話|的?地址|的?資訊|附近的?|周邊的?|有哪些|哪些/g, ' ');
+      return t0
         .replace(/好玩的?|好逛的?|玩什麼|玩啥|玩甚麼|可以玩/g, ' 景點 ')
-        .replace(/(?:要|可以)?吃(?:啥|什麼|甚麼|些什麼)|有(?:啥|什麼|甚麼|沒有)|去哪裡?|哪裡|哪邊|推薦一下|好吃的?|會不會|會|可以|嗎|呢|啊|吧|[？?！!。，,]/g, ' ')
+        .replace(/(?:要|可以)?吃(?:啥|什麼|甚麼|些什麼)|有(?:啥|什麼|甚麼|沒有)|去哪裡?|哪裡|哪邊|推薦一下|好吃的?|會不會(?![冷熱涼下])|會(?![冷熱涼下])|可以|嗎|呢|啊|吧|[？?！!。，,]/g, ' ')
         .replace(/(^|\s)[吃玩的](?=\s|$)/g, ' ')
+        .replace(/(^|\s)(?:我)?(?:想要|想|要)?(?:吃|喝|去|看)(?=\S)/g, '$1')   // 吃早餐→早餐、看夕陽→夕陽、去七美→七美
         .replace(/\s+/g, ' ').trim();
     }
     // opts.query：獨立的熊寶桌寵只能查詢，不寫入熊寶系統（不能記帳）
@@ -8585,7 +8613,7 @@ ${blocks.join('\n\n')}
     const WDN = { 日: 0, 天: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
     const ACT_WORDS = /^(?:活動|活動資訊|活動訊息|活動消息|節慶|節慶活動|節日活動|祭典|慶典)$/;
     const REMIND_WORDS = /^(?:重要資訊|重要提醒|重要事項|重要的事|提醒|提醒事項|待辦|待辦事項|代辦|代辦事項|備忘|備忘錄)$/;
-    const CAL_WORDS = /^(?:月曆|行事曆|行程|事情|安排|要做什麼|要幹嘛)$/;
+    const CAL_WORDS = /^(?:月曆|行事曆|行程|事情|安排|做什麼|幹嘛|節日|假日|連假|國定假日|放假|搶票|機票搶票|搶票日|生日)$/;
     function natural(s0) {
       let s = ` ${s0} `, fuzzy = false;
       const t = todayKey(), dow = new Date(keyToUTC(t)).getUTCDay(), toSun = (7 - dow) % 7;
@@ -8607,7 +8635,7 @@ ${blocks.join('\n\n')}
       put(/下\s*(?:個)?\s*(?:週末|周末|禮拜六日|星期六日)/g, () => sp(addDays(sat, 7), addDays(sat, 8)));
       put(/(?:這|本)?\s*(?:個)?\s*(?:週末|周末|禮拜六日|星期六日)/g, () => sp(dow === 0 ? t : sat, dow === 0 ? t : addDays(sat, 1)));
       // 下週三、這週六、星期五、禮拜天
-      put(/(下|這|本)?\s*(?:個)?\s*(?:週|周|星期|禮拜)\s*([一二三四五六日天])/g, (m, w, d) => {
+      put(/(下|這|本)?\s*(?:個)?\s*(?:週|周|星期|禮拜)\s*([一二三四五六日]|天(?!氣|數))/g, (m, w, d) => {
         const n = WDN[d];
         if (w === '下') return ` ${addDays(t, toSun + 1 + (n === 0 ? 6 : n - 1))} `;
         return ` ${addDays(t, w ? (n === 0 ? toSun : Math.max(0, n - (dow === 0 ? 7 : dow))) : (n - dow + 7) % 7)} `;
@@ -8632,6 +8660,8 @@ ${blocks.join('\n\n')}
       s = s.replace(/請問|麻煩|幫我|幫忙|告訴我|給我|我想知道|想知道|我想|想要|查一下|找一下|看一下|一下|看看|有沒有|有哪些|哪些|怎麼樣|怎樣|如何|狀況|情況|喔|哦|欸|唷|嘛/g, ' ');
       // 奎壁山能不能走、步道有沒有露出 → 分海
       if (/奎壁山/.test(s) && /走|步道|通行|過去|露出|能去|可去/.test(s) && !/分海|摩西|潮/.test(s)) s += ' 分海 ';
+      // 日出、日落幾點：分海表格裡有日出／日沒
+      if (/日出|日落|日沒|看夕陽時間/.test(s) && !/分海|摩西|潮/.test(s)) s = s.replace(/日出|日落|日沒|看夕陽時間|幾點|時間/g, ' ') + ' 分海 ';
       s = s.replace(/\s+/g, ' ').trim();
       return { s, fuzzy };
     }
@@ -8643,7 +8673,7 @@ ${blocks.join('\n\n')}
       if (d.bad || (r && r.bad)) return null;
       rest = d.given ? d.rest : rest;
       const regions = regionsIn(rest);
-      rest = rest.replace(/澎湖|(?:馬公|湖西|白沙|西嶼|望安|七美)(?:市|鄉)?|的|有|全部|所有/g, '').replace(/\s+/g, '');
+      rest = rest.replace(/澎湖|(?:馬公|湖西|白沙|西嶼|望安|七美)(?:市|鄉)?|的|有|全部|所有|要|我|你|什麼|甚麼|啥|嗎|呢|哪些|一下|需要|記得|該/g, '').replace(/\s+/g, '');
       const kind = ACT_WORDS.test(rest) ? '活動' : REMIND_WORDS.test(rest) ? '提醒' : CAL_WORDS.test(rest) ? '月曆' : '';
       if (!kind) return null;
       const t = todayKey();
@@ -9002,12 +9032,13 @@ ${blocks.join('\n\n')}
         const q = (searchWords(s.replace(/^(?:搜尋|查詢|找)\s*/, '')) || s).replace(/小七|(?<![\d-])711(?!\d)|7-?eleven|seven\s*-?\s*eleven/gi, '7-11');
         // 元宵活動名稱（例如 2027 超級龜龜）：直接查元宵，只列那個活動
         const words = q.split(' ').filter(w => w && !/^20\d{2}$/.test(w) && !REGION_NAMES.some(r => w === r || w === r.slice(0, 2)));
-        if (words.length && (await places())) {
+        if (words.length && words.every(w => w.length >= 2) && (await places()) && !PlaceSearch.explain(q).some(t => ['sheets', 'mainCategories', 'subCategories', 'deities'].includes(t.kind))) {
           const named = Lantern.temples().some(t => { const L = t.lantern, txt = [L.theme, L.content, L.gov].join(' '); return words.every(w => txt.includes(w)); });
           if (named) return await lantern({ regions: regionsIn(q), year: (q.match(/(20\d{2})/) || [])[1] || '', name: words });
         }
         // 打的是美食、景點、廟宇、店家這類分類字時先找店家景點；其他字（機場、警察局…）先找公務單位
         const catWord = (await places()) && PlaceSearch.explain(q).some(t => ['sheets', 'mainCategories', 'subCategories', 'deities'].includes(t.kind));
+        if ((await places()) && PlaceSearch.explain(q).every(t => ['regions', 'locations', 'villages', 'or'].includes(t.kind))) { const r = await searchPlaces(q); if (r) return r; }
         return (catWord ? null : await searchGov(q)) || (await searchPlaces(q)) || (catWord ? await searchGov(q) : null) || (await searchActivities(q)) || (await films(q)) || (await searchLoose(q)) || `找不到「${q}」的資料`;
       } catch (err) {
         return '⚠️ ' + (err && err.message ? err.message : '處理失敗，請再試一次');
