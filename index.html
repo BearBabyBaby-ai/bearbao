@@ -7851,11 +7851,41 @@ ${blocks.join('\n\n')}
     // 搜尋不到地點時，再找活動名稱
     async function searchActivities(query) {
       try { if (typeof Cal !== 'undefined' && Cal.load) await Cal.load(); } catch (_) { return null; }
-      const words = query.split(/\s+/).filter(w => w.length >= 2);
-      const list = (typeof Cal !== 'undefined' ? Cal.all() : []).filter(it => it.end >= todayKey() && words.some(w => plainText(it.name).includes(w) || String(it.cat || '').includes(w)))
-        .sort((a, b) => a.start.localeCompare(b.start)).slice(0, 7);
+      const all = (typeof Cal !== 'undefined' ? Cal.all() : []).filter(it => it.src !== 'expense');
+      const words = query.split(/\s+/).map(w => w.replace(/(?:活動|節日|日期|是哪天|哪一天|幾號|什麼時候)$/, '')).filter(w => w.length >= 2);
+      if (!words.length) return null;
+      // 名稱整個對到優先；對不到時去掉「節、祭、季、展」等字尾再比對（例如 花火節 → 花火）
+      const hitBy = ws => all.filter(it => ws.some(w => plainText(it.name).includes(w) || String(it.cat || '') === w));
+      let list = hitBy(words);
+      if (!list.length) list = hitBy(words.map(w => w.replace(/[節祭季展會]$/, '')).filter(w => w.length >= 2));
       if (!list.length) return null;
-      return { blocks: [{ type: 'title', text: query }, ...list.map(it => ({ type: 'text', text: lines(`・${plainText(it.name)}`, [it.start === it.end ? it.start : `${it.start}–${it.end}`, it.time].filter(Boolean).join('　'), it.place && `地點：${it.place}`) }))] };
+      const t = todayKey();
+      // 每年的節日（生日、節日）算出今年或明年那天；其他先列還沒結束的，再列已經過的（最近的在前）
+      // 國曆固定日期的節日（聖誕節、元旦、國慶…）每年同一天
+      const FIXED = /聖誕|元旦|國慶|和平紀念|勞動節|兒童節|婦女節|教師節|光復節|行憲|跨年/;
+      const yearly = it => it.yearly || (it.start === it.end && FIXED.test(plainText(it.name)));
+      const when = it => yearly(it) ? (() => { const k = `${t.slice(0, 4)}${it.start.slice(4)}`; return k >= t ? k : `${Number(t.slice(0, 4)) + 1}${it.start.slice(4)}`; })() : it.start;
+      const up = list.filter(it => yearly(it) || it.end >= t).sort((a, b) => when(a).localeCompare(when(b)));
+      const past = list.filter(it => !yearly(it) && it.end < t).sort((a, b) => b.end.localeCompare(a.end));
+      const pick = [...up, ...past].slice(0, 10);
+      const rows = pick.map(it => { const a = when(it), b = yearly(it) ? a : it.end; return [a === b ? a : `${a}–${b}`, plainText(it.name), it.cat || '', it.place || it.unit || it.range || '']; });
+      const styles = pick.map(it => { const c = yearly(it) || it.end >= t ? ['#1565c0', '#e3eefb'] : ['#6b6b6b', '#efefef']; return [[c[0], '#ffffff'], [c[1], '#000000'], [c[1], '#000000'], [c[1], '#000000']]; });
+      return { blocks: [{ type: 'title', text: query }, { type: 'table', head: ['日期', '名稱', '類別', '地點'], rows, styles }] };
+    }
+
+    /* ── 公務單位（機場、郵局、鄉公所、遊客中心、警察局…）：名稱、類別對到就列 ── */
+    async function searchGov(query) {
+      if (!(await places())) return null;
+      const words = query.split(/\s+/).filter(w => w.length >= 2 && !REGION_NAMES.some(r => w === r || w === r.slice(0, 2)));
+      if (!words.length) return null;
+      const regs = regionsIn(query);
+      const list = allData.filter(d => d.type === GOV_T && (!regs.length || regs.includes(d.region)) && words.every(w => [d.name, (d.raw || {})['類別'], (d.raw || {})['名稱']].join(' ').includes(w)));
+      if (!list.length) return null;
+      const cell = v => valid(v) ? String(v) : '—';
+      const sorted = byArea(list);
+      const rows = sorted.map(d => { const r = d.raw || {}; return [areaOf(d), cell(d.name), cell(r['地址']), cell(r['電話'])]; });
+      const text = `${query}\n\n` + sorted.map(d => { const r = d.raw || {}; return noFull(lines(`名稱：${d.name}`, valid(r['地址']) && `地址：${r['地址']}`, valid(r['電話']) && `電話：${r['電話']}`, valid(r['營業時間']) && `時間：${r['營業時間']}`, valid(r['短網址']) && `短網址：${r['短網址']}`)) + SEP; }).join('');
+      return { blocks: [{ type: 'title', text: `${query}　${list.length} 處` }, { type: 'table', head: ['區域', '名稱', '地址', '電話'], rows, merge: true }, { type: 'copy', text }] };
     }
 
     /* ── 日期總覽用：落在這幾天的月曆事項（節日、搶票、生日、提醒…）與活動列表的活動（元宵活動另外列；收支不列） ── */
@@ -7879,7 +7909,8 @@ ${blocks.join('\n\n')}
       const short = regions.map(r => r.slice(0, 2));
       const inArea = it => !short.length || short.some(w => [it.place, it.unit, it.name, it.content].join(' ').includes(w));
       let list = (kind === '活動' ? act : kind === '提醒' ? cal.filter(it => it.src === 'remind') : cal).filter(it => kind !== '活動' || inArea(it));
-      const span = days.length > 1 ? `${md(days[0])}–${md(days[days.length - 1])}` : md(days[0]);
+      const yy = k => k.slice(0, 4) === todayKey().slice(0, 4) ? md(k) : k;
+      const span = days.length > 1 ? `${yy(days[0])}–${yy(days[days.length - 1])}` : yy(days[0]);
       const label = kind === '活動' ? '活動' : kind === '提醒' ? '重要提醒' : '月曆';
       const rows = list.map(it => [days.length > 1 || it.time ? itemWhen(it, days) || '—' : '整天', plainText(it.name), it.cat || '', kind === '活動' ? (it.place || it.unit || '') : (it.range || it.content || '')]);
       // 問活動：元宵活動也一起列（同一個活動一列，寫參加廟宇間數）
@@ -8306,7 +8337,7 @@ ${blocks.join('\n\n')}
       if (code) {
         const want = code.replace(/^(AE|B7|DA)/, m => ({ AE: 'MDA', B7: 'UIA', DA: 'DAC' })[m]);
         const hit = st.arrival.filter(r => r.flight === want);
-        if (!hit.length) return `今天沒有 ${code} 抵達澎湖的班次`;
+        if (!hit.length) return st.departure.some(r => r.flight === want) ? `${code} 是從澎湖出發的班次，熊寶工作中只查抵達澎湖的班次` : `今天沒有 ${code} 抵達澎湖的班次`;
         return arrTable(`${code} 抵達澎湖`, hit);
       }
       const list = st.arrival.filter(r => !r.status.history);
@@ -8365,7 +8396,7 @@ ${blocks.join('\n\n')}
       const wind = `💨 ${Wx.dirOf(d.dir)} ${Wx.bftTxt(d.bft)}${d.gust != null ? `（陣風 ${d.gust} 級）` : ''}，${wb >= 6 || (d.gust ?? 0) >= 8 ? '風很大，騎車要小心' : wb >= 4 ? '風有點大' : '風不大'}`;
       const sea = d.wave ? `🌊 浪高 ${Wx.waveShow(d.wave)}，${rc === 'bad' ? '風浪大，不建議出海喔！' : rc === 'warn' ? '出海要注意風浪' : '海面平穩，適合出海'}` : '🌊 浪高：尚無資訊';
       const feel = `🥵 體感溫度 ${Wx.feelTxt(d) || '—'}`;
-      const lines = /下雨|降雨/.test(s) ? [head, rain, temp, feel, wind, sea] : /風浪|風大|浪大|颳風|刮風/.test(s) ? [head, feel, wind, sea, rain, temp] : [head, temp, rain, feel, wind, sea];
+      const lines = /下雨|降雨|帶傘|雨傘/.test(s) ? [head, rain, temp, feel, wind, sea] : /出海|海況|浪況/.test(s) ? [head, sea, wind, feel, rain, temp] : /風浪|風大|浪大|颳風|刮風/.test(s) ? [head, feel, wind, sea, rain, temp] : /冷|熱|穿什麼|外套/.test(s) ? [head, temp, feel, rain, wind, sea] : [head, temp, rain, feel, wind, sea];
       return lines.join('\n');
     }
 
@@ -8578,7 +8609,7 @@ ${blocks.join('\n\n')}
       let days;
       if (r) days = r.days;
       else if (d.given) days = [ahead(d)];
-      else { days = []; for (let i = 0; i < (kind === '提醒' ? 31 : 7); i++) days.push(addDays(t, i)); }
+      else { days = []; for (let i = 0; i < (kind === '活動' ? 7 : 31); i++) days.push(addDays(t, i)); }
       return { kind, days, regions };
     }
     // ── 電影、影集、偶像劇在澎湖的拍攝地點（和澎湖電影場景之旅同一份資料，開啟時直接讀，不存裝置） ──
@@ -8603,6 +8634,12 @@ ${blocks.join('\n\n')}
       const words = t.split(/\s+/).map(w => w.replace(/(?:馬公|湖西|白沙|西嶼|望安|七美)(?:市|鄉)?/g, '')).filter(w => w.length >= 2);
       return works.filter(w => words.some(x => w.includes(x) || x.includes(w)));
     }
+    // 作品類型、路線段落的顏色（深色格白字、整列同色淺底）
+    const FILM_TYPE_C = { '電影': ['#4a148c', '#efe3f8'], '偶像劇': ['#00695c', '#dff3ef'], '影集': ['#e65100', '#fde9d8'] };
+    const FILM_SEG_C = [[/馬公/, '#1565c0', '#e3eefb'], [/湖西/, '#2e7d32', '#e3f3e4'], [/北環/, '#ef6c00', '#fdebd9'], [/吉貝/, '#6a1b9a', '#efe1f5'], [/七美/, '#00838f', '#ddf3f5'], [/望安/, '#c62828', '#fbe4e4'], [/白沙/, '#5d4037', '#f1e7e2'], [/西嶼/, '#283593', '#e5e8f8']];
+    const filmSegC = n => { const x = FILM_SEG_C.find(([re]) => re.test(n)); return x ? [x[1], x[2]] : ['#455a64', '#e7edf0']; };
+    // 長的字自動換行（標點不放在行首），表格不超出對話框
+    const fwrap = (t, n) => { const o = []; let cur = ''; for (const ch of String(t || '')) { if (cur.length >= n && !/[，。、；：！？）」』,.]/.test(ch)) { o.push(cur); cur = ''; } cur += ch; } if (cur) o.push(cur); return o.join('\n'); };
     async function films(s, must = false) {
       let list;
       try { list = await filmData(); } catch (_) { return must ? '拍攝場景資料讀取失敗，請確認網路後再試一次' : null; }
@@ -8610,25 +8647,45 @@ ${blocks.join('\n\n')}
       const inReg = x => !regions.length || regions.includes(x.town);
       const hit = filmWorks(list, s);
       if (!hit.length && !must) return null;
-      const area = x => [x.town, x.vil].filter(Boolean).join('-') || '—';
+      const area = x => [x.town, x.vil].filter(Boolean).join('-');
       if (hit.length === 1) {
         const w = hit[0], spots = list.filter(x => x.work === w && inReg(x)).sort((a, b) => a.ord - b.ord);
         const first = list.find(x => x.work === w);
         const title = `${w}（${[first.year, first.type].filter(Boolean).join(' ')}）${regions.length ? ` ${regions.join('、')}` : ''} 拍攝場景`;
         if (!spots.length) return `${title}：沒有資料`;
-        const rows = spots.map((x, i) => [String(i + 1).padStart(2, '0'), x.name, area(x), x.scene || '—']);
-        const text = `${title}\n\n` + spots.map((x, i) => lines(`${String(i + 1).padStart(2, '0')} ${x.name}`, `區域：${area(x)}`, x.scene && `劇中場景：${x.scene}`) + SEP).join('');
-        return { blocks: [{ type: 'title', text: `${title}　${spots.length} 個地點` }, { type: 'table', head: ['站號', '地點', '區域', '劇中場景'], rows }, { type: 'copy', label: '📋 發表用文字', text }] };
+        // 依路線段落分組：段落標題一列（段落色），站號格深色白字、整列淺色
+        const segs = [];
+        spots.forEach(x => { let g = segs.find(y => y.name === (x.sec || '其他')); if (!g) { g = { name: x.sec || '其他', items: [] }; segs.push(g); } g.items.push(x); });
+        const rows = [], styles = [], pub = [];
+        let n = 0;
+        segs.forEach(g => {
+          const [deep, light] = filmSegC(g.name);
+          rows.push({ group: `${g.name}　${g.items.length} 個地點`, color: [deep, '#ffffff'] }); styles.push(null);
+          g.items.forEach(x => {
+            n++;
+            const no = String(n).padStart(2, '0');
+            rows.push([no, fwrap(x.name, 8) + (area(x) ? `\n${area(x)}` : ''), x.scene ? fwrap(x.scene, 9) : '—']);
+            styles.push([[deep, '#ffffff'], [light, '#000000'], [light, '#000000']]);
+            pub.push(lines(`${no} ${x.name}`, area(x) && `區域：${area(x)}`, x.scene && `劇中場景：${x.scene}`));
+          });
+        });
+        const text = `${title}\n\n` + pub.map(t => t + SEP).join('');
+        return { blocks: [{ type: 'title', text: `${title}　${n} 個地點` }, { type: 'table', head: ['站號', '地點', '劇中場景'], rows, styles }, { type: 'copy', text }] };
       }
-      // 作品列表（依年份排），點一部看那部的拍攝地點
+      // 作品列表（依年份排），點一部看那部的拍攝地點；類型格深色白字、整列淺色
       const pool = (hit.length ? list.filter(x => hit.includes(x.work)) : list).filter(inReg);
       const map = new Map();
-      pool.forEach(x => { const o = map.get(x.work) || { work: x.work, year: x.year, type: x.type, n: 0, towns: new Set() }; o.n++; if (x.town) o.towns.add(x.town); map.set(x.work, o); });
+      pool.forEach(x => { const o = map.get(x.work) || { work: x.work, year: x.year, type: x.type, n: 0 }; o.n++; map.set(x.work, o); });
       const works = [...map.values()].sort((a, b) => a.year.localeCompare(b.year) || a.work.localeCompare(b.work));
       if (!works.length) return `${regions.join('、')} 沒有拍攝場景資料`;
+      const head = `${regions.length ? `${regions.join('、')} ` : ''}澎湖拍攝場景`;
+      const text = `${head}\n\n` + works.map(o => lines(`${o.year} ${o.work}`, `類型：${o.type}`, `拍攝地點：${o.n} 個`) + SEP).join('');
       return { blocks: [
-        { type: 'title', text: `${regions.length ? `${regions.join('、')} ` : ''}澎湖拍攝場景　${works.length} 部作品，點一部看拍攝地點` },
-        { type: 'pick', head: ['年份', '類型', '作品', '地點數', '鄉市'], rows: works.map(o => [o.year || '—', o.type || '—', o.work, `${o.n}`, [...o.towns].join('、')]), cmds: works.map(o => `${o.work} 拍攝場景${regions.length ? ` ${regions.join(' ')}` : ''}`) }
+        { type: 'title', text: `${head}　${works.length} 部作品` },
+        { type: 'pick', head: ['年份', '類型', '作品', '地點數'], rows: works.map(o => [o.year || '—', o.type || '—', fwrap(o.work, 10), `${o.n}`]),
+          styles: works.map(o => { const [deep, light] = FILM_TYPE_C[o.type] || ['#455a64', '#e7edf0']; return [[light, '#000000'], [deep, '#ffffff'], [light, '#000000'], [light, '#000000']]; }),
+          cmds: works.map(o => `${o.work} 拍攝場景${regions.length ? ` ${regions.join(' ')}` : ''}`) },
+        { type: 'copy', text }
       ] };
     }
     // 搜尋字詞口語化：吃飯 → 美食、好玩 → 景點、拜拜 → 廟，拿掉推薦、附近這類贅字
@@ -8636,7 +8693,8 @@ ${blocks.join('\n\n')}
       return q.replace(/吃飯|吃東西|餐廳|餐館|飯館|好料|美食推薦|美食店/g, ' 美食 ')
         .replace(/景點推薦|觀光景點|觀光|走走|逛逛|散步|打卡點|打卡|拍照/g, ' 景點 ')
         .replace(/拜拜|參拜|寺廟|宮廟|廟宇推薦/g, ' 廟宇 ')
-        .replace(/推薦|附近|介紹|資訊|資料|有名的?|特色|在地|一些|幾家|幾間|哪家|哪間/g, ' ')
+        .replace(/離我最近的?|最近的|附近的?|推薦|介紹|資訊|資料|有名的?|特色|在地|一些|幾家|幾間|哪家|哪間|地方|去處|去走走/g, ' ')
+        .replace(/(^|\s)的(?=\S)/g, '$1')
         .replace(/\s+/g, ' ').trim();
     }
     // 嚴格搜尋找不到時：拿掉完全對不到任何資料的字詞再找一次（還要剩下真正的查詢內容）
@@ -8667,6 +8725,11 @@ ${blocks.join('\n\n')}
       try {
         // 查帳、某項花費（熊寶系統、熊寶桌寵都能查）
         if (/查帳|花費$|花了多少$|花多少$|花多少錢$/.test(s)) return await ledgerQuery(s);
+        // 注音輸入法忘了切中文（例如 njo61u04hk4）：英文字母、數字、聲調鍵混在一起，又不是航班代號、日期、金額
+        if (/^[a-z0-9 ,.\/;\-]+$/i.test(s) && (s.match(/[a-z]/gi) || []).length >= 3 && /[a-z][0-9 ]|[0-9][a-z]/i.test(s)
+          && !/^(?:(?:AE|B7|DA|MDA|UIA|DAC)\s*-?\d{2,4}|7-?11|711|seven\s*-?\s*eleven)$/i.test(s.trim())) {
+          return '這句看起來是注音輸入法沒有切換成中文，打出了英文字母和數字，請切換成中文再打一次';
+        }
         // 口語時間、說法先轉換（這幾天、最近、下週三、重要資訊、活動資訊、這幾天天氣如何…）
         const nat = natural(s);
         s = nat.s;
@@ -8794,10 +8857,28 @@ ${blocks.join('\n\n')}
             const item = mm[1].trim(), amt = Number(mm[2]);
             const flightOnly = code && s.replace(/\s|-/g, '').length <= 7;
             const year = /^(?:19|20)\d{2}$/.test(mm[2]) && /元宵|乞龜/.test(item);
-            if (item && !/[-:：]$/.test(item) && amt > 0 && !/^\d+$/.test(item) && !flightOnly && !year) return QO ? '此工作環境只能查詢，記帳請到熊寶系統' : await ledger(headed ? d.key : todayKey(), item, amt);
+            if (item && /[\u4e00-\u9fff]/.test(item) && !/[-:：]$/.test(item) && amt > 0 && !/^\d+$/.test(item) && !flightOnly && !year) return QO ? '此工作環境只能查詢，記帳請到熊寶系統' : await ledger(headed ? d.key : todayKey(), item, amt);
           }
         }
-        if (/航班|班機|飛機|班次|誤點|延誤/.test(s) || (code && s.replace(/\s|-/g, '').length <= 7)) return await flights(code ? code[1] + code[2] : '');
+        if (/航班|班機|飛機|班次|誤點|延誤/.test(s) || (code && s.replace(/\s|-/g, '').length <= 7)) {
+          if (code) return await flights(code[1] + code[2]);
+          const st = await flightData();
+          if (!st) return '航班資料讀取失敗，請確認網路後再試一次';
+          const city = [['台北', /松山|台北|臺北/], ['台中', /台中|臺中/], ['嘉義', /嘉義/], ['台南', /台南|臺南/], ['高雄', /高雄/], ['金門', /金門/]].find(([, re]) => re.test(s));
+          let list = st.arrival.filter(r => !r.status.history && (!city || city[1].test(placeName(r.place))));
+          // 問延誤、誤點、取消：只列延誤、取消的班次；沒有就直接回答
+          if (/延誤|誤點|取消|準時|準點/.test(s)) {
+            const bad = st.arrival.filter(r => (!city || city[1].test(placeName(r.place))) && /延誤|取消/.test(String(r.status.text)));
+            if (!bad.length) return `今天${city ? `${city[0]}來的` : ''}抵達澎湖班次目前沒有延誤或取消`;
+            return arrTable(`今天${city ? ` ${city[0]} →` : ''} 澎湖 延誤、取消的班次`, bad);
+          }
+          if (city) {
+            if (!list.length) list = st.arrival.filter(r => city[1].test(placeName(r.place)));
+            if (!list.length) return `今天沒有${city[0]}抵達澎湖的班次`;
+            return arrTable(`今天 ${city[0]} → 澎湖 班次`, list);
+          }
+          return await flights('');
+        }
         if (/(?:天氣|潮汐)\s*選地點$/.test(s)) return pickPlace(s);
         if (WX_RE.test(s)) {
           const r = takeRange(s);
@@ -8806,7 +8887,8 @@ ${blocks.join('\n\n')}
           const dateTyped = /\d{1,2}\s*[\/／月]\s*\d{1,2}/.test(s), areaTyped = WX_AREA.some(([w]) => s.includes(w));
           if (dateTyped && !areaTyped) return pickPlace(`${r ? `${r.from}-${r.to}` : d.key} 天氣 選地點`);
           if (r) return await weatherRange(s, r);
-          return await weather(s, d.key, !d.given || /今天|明天|後天|昨天/.test(s));
+          const w1 = await weather(s, d.key, !d.given || /今天|明天|後天|昨天/.test(s));
+          return /失敗|只能查|尚無資訊/.test(w1) ? w1 : { blocks: [{ type: 'pub', text: w1 }] };
         }
         // 奎壁山分海、潮汐（日期已過沒寫年份就是明年）；「奎壁山」加日期也是查分海
         const isTide = /潮汐|漲潮|退潮|滿潮|乾潮|潮水/.test(s);
@@ -8860,7 +8942,9 @@ ${blocks.join('\n\n')}
           const named = Lantern.temples().some(t => { const L = t.lantern, txt = [L.theme, L.content, L.gov].join(' '); return words.every(w => txt.includes(w)); });
           if (named) return await lantern({ regions: regionsIn(q), year: (q.match(/(20\d{2})/) || [])[1] || '', name: words });
         }
-        return (await searchPlaces(q)) || (await searchActivities(q)) || (await films(q)) || (await searchLoose(q)) || `找不到「${q}」的資料\n\n${help.replace('看不懂這句，', '')}`;
+        // 打的是美食、景點、廟宇、店家這類分類字時先找店家景點；其他字（機場、警察局…）先找公務單位
+        const catWord = (await places()) && PlaceSearch.explain(q).some(t => ['sheets', 'mainCategories', 'subCategories', 'deities'].includes(t.kind));
+        return (catWord ? null : await searchGov(q)) || (await searchPlaces(q)) || (catWord ? await searchGov(q) : null) || (await searchActivities(q)) || (await films(q)) || (await searchLoose(q)) || `找不到「${q}」的資料`;
       } catch (err) {
         return '⚠️ ' + (err && err.message ? err.message : '處理失敗，請再試一次');
       }

@@ -124,7 +124,7 @@
   function tableEl(b, title) {
     const t = document.createElement('table');
     t.className = 'b-table';
-    t.title = '點一下複製成圖片';
+    t.title = ''; t.style.cursor = 'default'; t.style.outline = 'none';
     const tr = (cells, isHead, row, merge, place = -1, ri = -1) => {
       const r = document.createElement('tr');
       if (merge > 0 && place > 0) r.className = 'sep';
@@ -172,18 +172,16 @@
       if (row && row.group) {
         const r = document.createElement('tr');
         const th = document.createElement('th'); th.textContent = row.group; th.colSpan = span + 1; th.className = 'grp';
+        if (row.color) { th.style.background = row.color[0]; th.style.color = row.color[1]; th.style.textAlign = 'left'; }
         r.appendChild(th); t.appendChild(r);
       } else if (row && row.span) t.appendChild(spanRow(...row.span));
       else t.appendChild(tr(row, false, row, runs[ri], places[ri], ri));
     });
     // 表格下方跨整列的資料
     (b.foot || []).forEach(([label, value]) => t.appendChild(spanRow(label, value)));
-    // 航班表格（imgBtn）：不點表格複製，改用下方「輸出成圖片」按鈕
-    if (!b.imgBtn) t.addEventListener('click', () => saveTableImage(b, title, hint));
-    else t.title = '';
+    // 點表格不複製：複製圖片、發表用文字一律用回覆下方的兩個按鈕
     const hint = document.createElement('div');
     hint.className = 'b-hint';
-    hint.textContent = b.imgBtn ? '' : '📷 點表格複製成圖片';
     return [t, hint];
   }
   // 把表格畫成圖片（2 倍解析度），標題在上方
@@ -250,7 +248,7 @@
     const runs = mergeRuns(b), heights = body.map(hOf), merged = isMerged(b), places = placeIndex(runs);
     for (const [ri, r] of body.entries()) {
       const h = heights[ri];
-      if (r.group) cell(r.group, M, W, h, GROUP_BG, INK, true);
+      if (r.group) cell(r.group, M, W, h, (r.color || [GROUP_BG])[0], (r.color || [0, INK])[1], true);
       else if (r.span) {
         cell(r.span[0], M, widths[0], h, LABEL_BG, INK, true);
         cell(r.span[1], M + widths[0], W - widths[0], h, ...(tintOf(r.span[0]) || ['#ffffff', INK]), false);
@@ -297,6 +295,58 @@
         setTimeout(() => { hint.textContent = '📷 點資料框複製成圖片（資料＋圖片）'; }, 3000);
       }, 'image/png');
     } catch (_) { hint.textContent = '⚠️ 圖片複製失敗'; }
+  }
+  // 文字畫成圖片（天氣、搜尋結果等沒有表格的回覆）
+  function textCanvas(title, text, img) {
+    const S = 2, FONT = '"Microsoft JhengHei", "微軟正黑體", "PingFang TC", sans-serif', M = 16 * S, LH = 24 * S, MAXW = 520 * S;
+    const cv = document.createElement('canvas'), ctx = cv.getContext('2d');
+    ctx.font = `${15 * S}px ${FONT}`;
+    const out = [];
+    String(text || '').split('\n').forEach(l => { let cur = ''; for (const ch of l) { if (cur && ctx.measureText(cur + ch).width > MAXW) { out.push(cur); cur = ''; } cur += ch; } out.push(cur); });
+    ctx.font = `bold ${19 * S}px ${FONT}`;
+    const tw = title ? ctx.measureText(title).width : 0;
+    ctx.font = `${15 * S}px ${FONT}`;
+    const W = Math.max(tw, ...out.map(l => ctx.measureText(l).width), 240 * S) + M * 2;
+    const ok = img && img.isConnected && img.complete && img.naturalWidth && img.crossOrigin === 'anonymous';
+    const ih = ok ? Math.round((W - M * 2) * img.naturalHeight / img.naturalWidth) : 0;
+    const TH = title ? 34 * S : 0;
+    cv.width = W; cv.height = M * 2 + TH + out.length * LH + (ok ? M + ih : 0);
+    ctx.fillStyle = '#fffaf2'; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.fillStyle = INK; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+    if (title) { ctx.font = `bold ${19 * S}px ${FONT}`; ctx.fillText(title, M, M + TH / 2 - 4 * S); }
+    ctx.font = `${15 * S}px ${FONT}`;
+    out.forEach((l, i) => ctx.fillText(l, M, M + TH + i * LH + LH / 2));
+    if (ok) ctx.drawImage(img, M, M + TH + out.length * LH + M, W - M * 2, ih);
+    return cv;
+  }
+  function stackCanvas(cvs) {
+    if (cvs.length === 1) return cvs[0];
+    const w = Math.max(...cvs.map(c => c.width)), h = cvs.reduce((n, c) => n + c.height, 0), c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d'); g.fillStyle = '#fffaf2'; g.fillRect(0, 0, w, h);
+    let y = 0; cvs.forEach(x => { g.drawImage(x, 0, y); y += x.height; });
+    return c;
+  }
+  // 每則回覆下方：「一鍵複製內容轉圖片」「輸出發表用文字」兩個按鈕（點表格、點資料框都不複製）
+  function outRow(d, makeImg, text) {
+    const row = document.createElement('div'); row.className = 'files';
+    const b1 = document.createElement('button'); b1.type = 'button'; b1.textContent = '一鍵複製內容轉圖片';
+    b1.addEventListener('click', () => {
+      let cv;
+      try { cv = makeImg(); } catch (_) { cv = null; }
+      if (!cv) { b1.textContent = '⚠️ 圖片複製失敗'; setTimeout(() => { b1.textContent = '一鍵複製內容轉圖片'; }, 2500); return; }
+      cv.toBlob(async blob => {
+        try { await window.desk.copyImage(new Uint8Array(await blob.arrayBuffer())); b1.textContent = '✅ 已複製成圖片，可直接貼上'; } catch (_) { b1.textContent = '⚠️ 圖片複製失敗'; }
+        setTimeout(() => { b1.textContent = '一鍵複製內容轉圖片'; }, 2500);
+      }, 'image/png');
+    });
+    const b2 = document.createElement('button'); b2.type = 'button'; b2.textContent = '輸出發表用文字';
+    b2.addEventListener('click', () => {
+      window.desk.copy(text);
+      b2.textContent = '✅ 已複製發表用文字';
+      setTimeout(() => { b2.textContent = '輸出發表用文字'; }, 2500);
+    });
+    row.append(b1, b2); d.appendChild(row);
   }
   // 點表格：把表格畫成圖片直接複製到剪貼簿（不用另存）
   function saveTableImage(b, title, hint) {
@@ -368,33 +418,16 @@
     if (reply && reply.lanternInfo) return DM.lnInfo(reply.lanternInfo);
     if (typeof reply === 'string' || !reply || !Array.isArray(reply.blocks)) return add(String(reply || '熊寶系統沒有回覆，請再試一次'), 'bear');
     const d = bubble('bear rich');
+    const titleText = (reply.blocks.find(x => x.type === 'title') || {}).text || '';
+    const imgs = [], texts = [], plains = [];
+    let cardOf = null;
     for (const b of reply.blocks) {
+      if (b.type === 'title' || b.type === 'head' || b.type === 'text' || b.type === 'pub') plains.push(b.text);
       if (b.type === 'table') {
-        const title = b.title || (reply.blocks.find(x => x.type === 'title') || {}).text || '表格';
-        const [t, hint] = tableEl(b, title);
-        d.append(t, hint);
-        // 航班表格：表格下方「輸出成圖片」按鈕
-        if (b.imgBtn) {
-          const row = document.createElement('div');
-          row.className = 'files';
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.textContent = '輸出成圖片';
-          btn.addEventListener('click', () => saveTableImage(b, title, hint));
-          row.appendChild(btn);
-          d.appendChild(row);
-        }
-        // 元宵路線推薦：表格下方「複製表格成圖資」
-        if (b.copyBtn) {
-          const row = document.createElement('div');
-          row.className = 'files';
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.textContent = '複製表格成圖資';
-          btn.addEventListener('click', () => saveTableImage(b, title, hint));
-          row.appendChild(btn);
-          d.appendChild(row);
-        }
+        const title = b.title || titleText || '表格';
+        const [t] = tableEl(b, title);
+        d.append(t);
+        imgs.push(() => tableCanvas(b, title));
         continue;
       }
       // 立榮候補：對話框顯示立榮的驗證碼圖，使用者自己看圖輸入後按「查詢」（不做任何辨識；每次都由使用者按下才送出）
@@ -421,7 +454,12 @@
         (b.rows || []).forEach((row, i) => {
           const r = document.createElement('tr');
           r.title = '點一下查看';
-          row.forEach((v, c) => { const cell = document.createElement(c === 0 ? 'th' : 'td'); cell.textContent = v; r.appendChild(cell); });
+          row.forEach((v, c) => {
+            const cell = document.createElement(c === 0 ? 'th' : 'td'); cell.textContent = v;
+            const st = b.styles && b.styles[i] && b.styles[i][c];
+            if (st) { cell.style.background = st[0]; cell.style.color = st[1]; }
+            r.appendChild(cell);
+          });
           r.addEventListener('click', () => {
             const cmd = (b.cmds || [])[i];
             if (!cmd) return;
@@ -435,40 +473,25 @@
         hint.className = 'b-hint';
         hint.textContent = '👆 點要看的那一項';
         d.append(t, hint);
+        imgs.push(() => tableCanvas({ head: b.head, rows: b.rows, styles: b.styles }, titleText || '查詢結果'));
         continue;
       }
       // 每一種各自的一鍵複製（只打地區時）
-      if (b.type === 'copy') {
-        const row = document.createElement('div');
-        row.className = 'files';
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.textContent = b.label || '📋 一鍵複製';
-        btn.addEventListener('click', () => {
-          window.desk.copy(b.text);
-          btn.textContent = '✅ 已複製';
-          setTimeout(() => { btn.textContent = b.label || '📋 一鍵複製'; }, 2000);
-        });
-        row.appendChild(btn);
-        d.appendChild(row);
-        continue;
-      }
+      if (b.type === 'copy') { texts.push(b.text); continue; }
       // 有圖片的景點、廟宇：資料＋圖片同一個框；點框把「資料＋圖片」複製成一張圖片
       if (b.type === 'card') {
         const box = document.createElement('div');
         box.className = 'b-pub b-card';
-        box.title = '點一下複製成圖片（資料＋圖片）';
+        box.style.cursor = 'default';
         const tx = document.createElement('div'); tx.textContent = b.text;
         const img = document.createElement('img');
         img.className = 'b-img'; img.alt = ''; img.crossOrigin = 'anonymous'; img.referrerPolicy = 'no-referrer';
         img.addEventListener('error', () => { if (!img.dataset.retry && b.full) { img.dataset.retry = '1'; img.removeAttribute('crossorigin'); img.src = b.full; } else img.remove(); });
         img.src = b.img;
         box.append(tx, img);
-        const hint = document.createElement('div');
-        hint.className = 'b-hint';
-        hint.textContent = '📷 點資料框複製成圖片（資料＋圖片）';
-        box.addEventListener('click', () => copyCard(b.text, img, hint));
-        d.append(box, hint);
+        d.append(box);
+        plains.push(b.text);
+        cardOf = { text: b.text, img };
         continue;
       }
       if (b.type === 'pub') {
@@ -484,20 +507,13 @@
       if (b.type === 'link') { el.href = b.url; el.addEventListener('click', e => { e.preventDefault(); window.open(b.url); }); }
       d.appendChild(el);
     }
-    // 一鍵複製：整個搜尋結果
-    if (reply.copy) {
-      const row = document.createElement('div');
-      row.className = 'files';
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.textContent = '📋 一鍵複製';
-      btn.addEventListener('click', () => {
-        window.desk.copy(reply.copy);
-        btn.textContent = '✅ 已複製全部';
-        setTimeout(() => { btn.textContent = '📋 一鍵複製'; }, 2000);
-      });
-      row.appendChild(btn);
-      d.appendChild(row);
+    // 回覆下方：一鍵複製內容轉圖片、輸出發表用文字（查機位驗證碼、只有選單的不加）
+    if (reply.copy) texts.push(reply.copy);
+    const text = texts.length ? texts.join('\n\n') : plains.filter(Boolean).join('\n\n');
+    const onlyPick = reply.blocks.some(x => x.type === 'pick') && !reply.blocks.some(x => x.type === 'table') && /^\d{4}\/|選|點要/.test(titleText);
+    if (!reply.blocks.some(x => x.type === 'uba') && !onlyPick && (imgs.length || cardOf || text)) {
+      const makeImg = () => cardOf ? textCanvas(titleText, cardOf.text, cardOf.img) : imgs.length ? stackCanvas(imgs.map(f => f())) : textCanvas(titleText, plains.filter((x, i) => !(i === 0 && x === titleText)).join('\n'));
+      outRow(d, makeImg, text);
     }
     if (Array.isArray(reply.files) && reply.files.length) {
       const row = document.createElement('div');
