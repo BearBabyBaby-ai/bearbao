@@ -7522,6 +7522,9 @@ ${blocks.join('\n\n')}
         const k = `${m[1] || y}/${pad2(m[2])}/${pad2(m[3])}`;
         return one(m[1] ? k : past(k));
       }
+      // 這個月、本月：整個月；這週、本週：週一到週日
+      if ((m = t.match(/(?:這|本)\s*(?:個)?\s*月/))) { const ym = today.slice(0, 7); return { from: `${ym}/01`, to: `${ym}/31`, label: `${ym}（本月）`, month: ym, rest: t.replace(m[0], ' ') }; }
+      if ((m = t.match(/(?:這|本)\s*(?:個)?\s*(?:週|周|星期|禮拜)/))) { const d0 = new Date(keyToUTC(today)).getUTCDay(), f = addDays(today, d0 === 0 ? -6 : 1 - d0), e = addDays(f, 6); return { from: f, to: e, label: `${f}－${e.slice(5)}（本週）`, rest: t.replace(m[0], ' ') }; }
       // 上週（上星期、上禮拜）、上個月
       const dow = new Date(keyToUTC(today)).getUTCDay(), mon = addDays(today, dow === 0 ? -6 : 1 - dow);
       if ((m = t.match(/上\s*(?:個)?\s*(?:週|周|星期|禮拜)/))) { const f = addDays(mon, -7), e = addDays(mon, -1); return { from: f, to: e, label: `${f}－${e.slice(5)}`, rest: t.replace(m[0], ' ') }; }
@@ -8588,14 +8591,14 @@ ${blocks.join('\n\n')}
       put(/(?:這|本)\s*(?:個)?\s*(?:週|周|星期|禮拜)/g, () => sp(t, addDays(t, toSun)));
       const mEnd = k => { let e = k; while (addDays(e, 1).slice(0, 7) === k.slice(0, 7)) e = addDays(e, 1); return e; };
       put(/下\s*個\s*月|下月/g, () => { const f = addDays(mEnd(t), 1); return sp(f, mEnd(f)); });
-      put(/(?:這|本)\s*(?:個)?\s*月/g, () => sp(t, mEnd(t)));
-      // 4月、四月、2027年4月、4月份：整個月（沒寫年份：月份已經過了就是明年；這個月從今天起）
+      put(/(?:這|本)\s*(?:個)?\s*月/g, () => { const f = `${t.slice(0, 7)}/01`; return sp(f, mEnd(f)); });   // 這個月＝整個月（1 號到月底）
+      // 4月、四月、2027年4月、4月份：整個月（沒寫年份：月份已經過了就是明年；這個月也是 1 號到月底）
       put(/(?:(\d{4})\s*年\s*)?(?<![\d\/])(\d{1,2}|十[一二]?|[一二三四五六七八九])\s*月\s*份?(?!\s*\d)/g, (m, y, mo) => {
         const n = nOf(mo);
         if (!(n >= 1 && n <= 12)) return m;
         const cy = Number(t.slice(0, 4)), cm = Number(t.slice(5, 7));
         const yy = y ? Number(y) : n < cm ? cy + 1 : cy, f = `${yy}/${pad2(n)}/01`;
-        return sp(!y && yy === cy && n === cm ? t : f, mEnd(f));
+        return sp(f, mEnd(f));   // 整個月（這個月也從 1 號起）
       });
       // 最近、近期、接下來（後面接「的」是最近的店家，不算時間）
       put(/最近(?!的?\s*(?:7-?11|711|小七|超商|便利商店|加油站|店|廁所|停車場|景點|廟|美食|餐廳|早餐|午餐|晚餐|宵夜))的?|近期|近日|接下來|未來|往後|之後幾天/g, () => sp(t, addDays(t, 6)));
