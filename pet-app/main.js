@@ -1,12 +1,13 @@
 // 熊寶桌寵（獨立版）：熊寶在桌面走動；工作模式只能查詢，交給熊寶系統網頁版處理
 // 熊寶系統網頁版的查詢功能更新後，這裡打開就是最新的，不用重新安裝
-const { app, BrowserWindow, Menu, Tray, nativeImage } = require('electron');
+const { app, BrowserWindow, Menu, Tray, nativeImage, shell } = require('electron');
 const path = require('path');
 const pet = require('./pet/src/index');
 
 pet.register();
 
 const URL_HOME = 'https://bearbabybaby-ai.github.io/bearbao/';
+const SYS_PAGES = [['首頁', 'home'], ['月曆', 'calendar'], ['潮汐', 'tide'], ['地圖', 'map'], ['航班', 'flight'], ['提醒', 'remind'], ['財務', 'finance']];
 let tray = null;
 
 if (!app.requestSingleInstanceLock()) {
@@ -56,6 +57,9 @@ function menu() {
   return Menu.buildFromTemplate([
     { label: petLabel(), enabled: pet.ready(), click: () => pet.setHidden(!pet.isHidden()) },
     { label: '熊寶工作模式', type: 'checkbox', checked: pet.isDesk(), enabled: pet.ready(), click: item => pet.setDesk(item.checked) },
+    { type: 'separator' },
+    // 熊寶系統各頁：用瀏覽器開熊寶系統網頁的那一頁
+    ...SYS_PAGES.map(([label, view]) => ({ label, click: () => shell.openExternal(`${URL_HOME}#${view}`) })),
     { type: 'separator' },
     { label: '結束熊寶桌寵', click: () => app.quit() }
   ]);

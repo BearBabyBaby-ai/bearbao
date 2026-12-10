@@ -8735,8 +8735,8 @@ ${blocks.join('\n\n')}
       let s = plain(String(text || '').replace(/\s+/g, ' ').trim());
       if (!s) return help;
       try {
-        // 查帳、某項花費（熊寶系統、熊寶桌寵都能查）
-        if (/查帳|花費$|花了多少$|花多少$|花多少錢$/.test(s)) return await ledgerQuery(s);
+        // 查帳、某項花費（熊寶系統才能查；熊寶桌寵獨立版只能查詢、不串財務）
+        if (/查帳|花費$|花了多少$|花多少$|花多少錢$/.test(s)) return QO ? '此工作環境只能查詢，查帳請到熊寶系統' : await ledgerQuery(s);
         // 注音輸入法忘了切中文（例如 njo61u04hk4）：英文字母、數字、聲調鍵混在一起，又不是航班代號、日期、金額
         if (/^[a-z0-9 ,.\/;\-]+$/i.test(s) && (s.match(/[a-z]/gi) || []).length >= 3 && /[a-z][0-9 ]|[0-9][a-z]/i.test(s)
           && !/^(?:(?:AE|B7|DA|MDA|UIA|DAC)\s*-?\d{2,4}|7-?11|711|seven\s*-?\s*eleven)$/i.test(s.trim())) {

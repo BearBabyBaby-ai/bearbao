@@ -382,10 +382,15 @@ function keepOnTop() {
     if (h.win.getOpacity() < 1 && !b.clone) h.win.setOpacity(1);
     h.win.moveTop();
   }
-  if (desk && chatWin && !chatWin.isDestroyed() && chatWin.isVisible()) {
-    if (!chatWin.isAlwaysOnTop()) chatWin.setAlwaysOnTop(true, 'screen-saver');
-    chatWin.moveTop();
+  if (!desk) return;
+  // 工作模式：對話框一定要在（被關掉、被藏起來、被最小化，例如按了顯示桌面，都自己叫回來）
+  if (!chatWin || chatWin.isDestroyed() || !chatWin.isVisible() || chatWin.isMinimized()) {
+    if (chatWin && !chatWin.isDestroyed() && chatWin.isMinimized()) chatWin.restore();
+    showChat(false);
+    return;
   }
+  if (!chatWin.isAlwaysOnTop()) chatWin.setAlwaysOnTop(true, 'screen-saver');
+  chatWin.moveTop();
 }
 
 function setFullscreen(on) {
@@ -465,6 +470,9 @@ function makeChat() {
   chatWin.setAlwaysOnTop(true, 'screen-saver');
   chatWin.loadURL('bearbao://app/src/desk.html');
   chatWin.on('closed', () => { chatWin = null; chatMini = false; chatMax = false; });
+  // 對話框畫面當掉或沒有回應：重新載入，不會整個不見
+  chatWin.webContents.on('render-process-gone', () => { try { if (chatWin && !chatWin.isDestroyed()) chatWin.reload(); } catch (e) { log('對話框重新載入失敗', e); } });
+  chatWin.on('unresponsive', () => { try { if (chatWin && !chatWin.isDestroyed()) chatWin.reload(); } catch (e) { log('對話框重新載入失敗', e); } });
   return chatWin;
 }
 
