@@ -8546,6 +8546,14 @@ ${blocks.join('\n\n')}
       const mEnd = k => { let e = k; while (addDays(e, 1).slice(0, 7) === k.slice(0, 7)) e = addDays(e, 1); return e; };
       put(/下\s*個\s*月|下月/g, () => { const f = addDays(mEnd(t), 1); return sp(f, mEnd(f)); });
       put(/(?:這|本)\s*(?:個)?\s*月/g, () => sp(t, mEnd(t)));
+      // 4月、四月、2027年4月、4月份：整個月（沒寫年份：月份已經過了就是明年；這個月從今天起）
+      put(/(?:(\d{4})\s*年\s*)?(?<![\d\/])(\d{1,2}|十[一二]?|[一二三四五六七八九])\s*月\s*份?(?!\s*\d)/g, (m, y, mo) => {
+        const n = nOf(mo);
+        if (!(n >= 1 && n <= 12)) return m;
+        const cy = Number(t.slice(0, 4)), cm = Number(t.slice(5, 7));
+        const yy = y ? Number(y) : n < cm ? cy + 1 : cy, f = `${yy}/${pad2(n)}/01`;
+        return sp(!y && yy === cy && n === cm ? t : f, mEnd(f));
+      });
       // 最近、近期、接下來（後面接「的」是最近的店家，不算時間）
       put(/最近(?!的?\s*(?:7-?11|711|小七|超商|便利商店|加油站|店|廁所|停車場|景點|廟|美食|餐廳|早餐|午餐|晚餐|宵夜))的?|近期|近日|接下來|未來|往後|之後幾天/g, () => sp(t, addDays(t, 6)));
       // 口語的贅字
