@@ -8724,6 +8724,13 @@ ${blocks.join('\n\n')}
     // 熊寶系統目前載入的版本與網站上的最新版本（版本號在 sw.js 第一行）
     const verOf = async () => { try { const t = await (await fetch(`sw.js?t=${Date.now()}`, { cache: 'no-store' })).text(); const m = t.match(/-(v\d+)'/); return m ? m[1] : ''; } catch (_) { return ''; } };
     const loadedVer = verOf();
+    let verAt = 0;
+    async function staleVer() {
+      if (Date.now() - verAt < 20000) return '';
+      verAt = Date.now();
+      const [now, latest] = [await loadedVer, await verOf()];
+      return now && latest && now !== latest ? latest : '';
+    }
     async function selfUpdate() {
       const [now, latest] = [await loadedVer, await verOf()];
       if (!latest) return '連不上熊寶系統網站，請確認網路後再試一次';
@@ -8744,6 +8751,9 @@ ${blocks.join('\n\n')}
         } catch (_) { return { tp: '' }; }
       }
       if (raw.startsWith('\u0001dm ')) { try { return await dmOp(JSON.parse(raw.slice(4))); } catch (_) { return { dm: { error: '處理失敗' } }; } }
+      // 每次查詢前先確認熊寶系統是不是最新版（20 秒內查過就不再查）：舊版就先換新版，不用舊程式回答
+      const stale = await staleVer();
+      if (stale) { setTimeout(() => location.reload(), 800); return `熊寶系統剛更新到 ${stale}，正在換成新版，5 秒後再問一次就是新版的結果`; }
       const QO = !!(opts && opts.query);
       const help = QO ? HELP.replace('\n11/14 宵夜 111', '') : HELP;
       let s = plain(String(text || '').replace(/\s+/g, ' ').trim());
@@ -9204,9 +9214,9 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
           if (worker.state === 'activated' && navigator.serviceWorker.controller) reloadNow();
         });
       });
-      // 長時間開著的視窗（電腦版、桌寵背後的熊寶系統）也要拿到新版：每 5 分鐘、回到畫面時檢查一次
+      // 長時間開著的視窗（電腦版、桌寵背後的熊寶系統）也要拿到新版：每 1 分鐘、回到畫面時檢查一次
       const check = () => reg.update().catch(() => {});
-      setInterval(check, 5 * 60 * 1000);
+      setInterval(check, 60 * 1000);
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
       window.addEventListener('focus', check);
     }).catch(() => {});
