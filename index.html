@@ -8074,7 +8074,9 @@ ${blocks.join('\n\n')}
       if (ev.cal.length) rows.push(['月曆', ev.cal.map(it => itemLine(it, r.days)).join('\n'), `${span} 月曆`]);
       if (ev.act.length) rows.push(['活動', ev.act.map(it => itemLine(it, r.days)).join('\n'), `${span} 活動`]);
       if (r.to >= todayKey()) {
-        rows.push(['航班', `去程 ${md(r.from)}、回程 ${md(r.to)}：松山、台中、嘉義、台南、高雄 ⇄ 澎湖`, `${span} 航班 選航線`]);
+        // 已經過去的日子不能訂位：去程從今天起
+        const go = r.from < todayKey() ? todayKey() : r.from;
+        rows.push(['航班', go === r.to ? `${md(go)}：松山、台中、嘉義、台南、高雄 → 澎湖` : `去程 ${md(go)}、回程 ${md(r.to)}：松山、台中、嘉義、台南、高雄 ⇄ 澎湖`, go === r.to ? `${go} 航班 選航線` : `${go}-${r.to} 航班 選航線`]);
         rows.push(['免稅卡', `離境 ${md(r.to)}：輸入航班、離境時間產生免稅卡`, `免稅卡 ${r.to}`]);
       }
       if (await ensureTide()) {
