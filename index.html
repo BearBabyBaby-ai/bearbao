@@ -7852,10 +7852,11 @@ ${blocks.join('\n\n')}
     async function searchActivities(query) {
       try { if (typeof Cal !== 'undefined' && Cal.load) await Cal.load(); } catch (_) { return null; }
       const all = (typeof Cal !== 'undefined' ? Cal.all() : []).filter(it => it.src !== 'expense');
-      const words = query.split(/\s+/).map(w => w.replace(/(?:活動|節日|日期|是哪天|哪一天|幾號|什麼時候)$/, '')).filter(w => w.length >= 2);
+      // 跨年＝元旦前後（12/31、1/1）
+      const words = query.replace(/跨年/g, '跨年 元旦').split(/\s+/).map(w => w.replace(/(?:活動|節日|日期|是哪天|哪一天|幾號|什麼時候)$/, '')).filter(w => w.length >= 2);
       if (!words.length) return null;
       // 名稱整個對到優先；對不到時去掉「節、祭、季、展」等字尾再比對（例如 花火節 → 花火）
-      const hitBy = ws => all.filter(it => ws.some(w => plainText(it.name).includes(w) || String(it.cat || '') === w));
+      const hitBy = ws => all.filter(it => ws.some(w => plainText(it.name).includes(w) || String(it.cat || '').includes(w)));
       let list = hitBy(words);
       if (!list.length) list = hitBy(words.map(w => w.replace(/[節祭季展會]$/, '')).filter(w => w.length >= 2));
       if (!list.length) return null;
@@ -7863,7 +7864,7 @@ ${blocks.join('\n\n')}
       // 每年的節日（生日、節日）算出今年或明年那天；其他先列還沒結束的，再列已經過的（最近的在前）
       // 國曆固定日期的節日（聖誕節、元旦、國慶…）每年同一天
       const FIXED = /聖誕|元旦|國慶|和平紀念|勞動節|兒童節|婦女節|教師節|光復節|行憲|跨年/;
-      const yearly = it => it.yearly || (it.start === it.end && FIXED.test(plainText(it.name)));
+      const yearly = it => it.yearly || (it.cat === '節日' && it.start === it.end && FIXED.test(plainText(it.name)));
       const when = it => yearly(it) ? (() => { const k = `${t.slice(0, 4)}${it.start.slice(4)}`; return k >= t ? k : `${Number(t.slice(0, 4)) + 1}${it.start.slice(4)}`; })() : it.start;
       const up = list.filter(it => yearly(it) || it.end >= t).sort((a, b) => when(a).localeCompare(when(b)));
       const past = list.filter(it => !yearly(it) && it.end < t).sort((a, b) => b.end.localeCompare(a.end));
