@@ -7912,7 +7912,7 @@ ${blocks.join('\n\n')}
     // 搜尋不到地點時，再找活動名稱
     async function searchActivities(query) {
       try { if (typeof Cal !== 'undefined' && Cal.load) await Cal.load(); } catch (_) { return null; }
-      const all = (typeof Cal !== 'undefined' ? Cal.all() : []).filter(it => it.src !== 'expense');
+      const all = (typeof Cal !== 'undefined' ? Cal.all() : []).filter(it => it.src !== 'expense' && !hideBday(it));
       // 跨年＝元旦前後（12/31、1/1）
       const words = query.replace(/跨年/g, '跨年 元旦').split(/\s+/).map(w => w.replace(/(?:活動|節日|日期|是哪天|哪一天|幾號|什麼時候)$/, '')).filter(w => w.length >= 2);
       if (!words.length) return null;
@@ -7956,12 +7956,15 @@ ${blocks.join('\n\n')}
     // 國曆固定日期的節日（聖誕節、元旦、國慶…）每年同一天，和生日一樣每年都算
     const FIXED_FEST = /聖誕|元旦|國慶|和平紀念|勞動節|兒童節|婦女節|教師節|光復節|行憲|跨年/;
     const everyYear = it => it.yearly || (it.cat === '節日' && it.start === it.end && FIXED_FEST.test(plainText(it.name)));
+    // 熊寶桌寵獨立版（只能查詢）：生日一律不出現
+    let qoNow = false;
+    const hideBday = it => qoNow && (/生日/.test(`${it.cat || ''} ${plainText(it.name || '')}`));
     const onDayItem = (it, k) => everyYear(it) ? (k.slice(5) === it.start.slice(5) && k >= it.start.slice(0, 4)) : (it.start <= k && k <= it.end);
     async function dayItems(days, showAll = false) {
       try { if (typeof Cal !== 'undefined' && Cal.load) await Cal.load(); } catch (_) { return { cal: [], act: [] }; }
       // 直接問節日、生日、搶票時，月曆設定隱藏的類別也要列
       const hidden = it => (!showAll && (CFG.calendarHidden || []).includes(it.cat)) || it.cat === '縣府政策';
-      const list = (typeof Cal !== 'undefined' ? (showAll && Cal.every ? Cal.every() : Cal.all()) : []).filter(it => it.src !== 'expense' && it.cat !== '元宵活動' && !hidden(it) && days.some(k => onDayItem(it, k)))
+      const list = (typeof Cal !== 'undefined' ? (showAll && Cal.every ? Cal.every() : Cal.all()) : []).filter(it => it.src !== 'expense' && !hideBday(it) && it.cat !== '元宵活動' && !hidden(it) && days.some(k => onDayItem(it, k)))
         .map(it => ({ it, k: days.find(k => onDayItem(it, k)) || '' })).sort((a, b) => a.k.localeCompare(b.k) || String(a.it.time || '').localeCompare(String(b.it.time || ''))).map(x => x.it);   // 照落在這段期間的日期排
       return { cal: list.filter(it => it.src !== 'activity'), act: list.filter(it => it.src === 'activity') };
     }
@@ -8907,6 +8910,7 @@ ${blocks.join('\n\n')}
       const stale = await staleVer();
       if (stale) { setTimeout(() => location.reload(), 800); return `熊寶系統剛更新到 ${stale}，正在換成新版，5 秒後再問一次就是新版的結果`; }
       const QO = !!(opts && opts.query);
+      qoNow = QO;
       const help = QO ? HELP.replace('\n11/14 宵夜 111', '') : HELP;
       let s = plain(String(text || '').replace(/\s+/g, ' ').trim());
       if (!s) return help;
@@ -8914,6 +8918,7 @@ ${blocks.join('\n\n')}
       if (/^(?:更新|更新版本|檢查更新|立即更新|重新整理|重新載入|重整)$/.test(s)) return await selfUpdate();
       try {
         // 查帳、某項花費（熊寶系統才能查；熊寶桌寵獨立版只能查詢、不串財務）
+        if (QO && /生日/.test(s)) return '此工作環境只能查詢，生日請到熊寶系統';
         if (LEDGER_Q.test(s) && !/\d\s*(?:元|塊)?$/.test(s)) return QO ? '此工作環境只能查詢，查帳請到熊寶系統' : await ledgerQuery(s);
         // 注音輸入法忘了切中文（例如 njo61u04hk4）：英文字母、數字、聲調鍵混在一起，又不是航班代號、日期、金額
         if (/^[a-z0-9 ,.\/;\-]+$/i.test(s) && (s.match(/[a-z]/gi) || []).length >= 3 && /[a-z][0-9 ]|[0-9][a-z]/i.test(s)
