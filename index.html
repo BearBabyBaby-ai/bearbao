@@ -8581,6 +8581,56 @@ ${blocks.join('\n\n')}
       else { days = []; for (let i = 0; i < (kind === '提醒' ? 31 : 7); i++) days.push(addDays(t, i)); }
       return { kind, days, regions };
     }
+    // ── 電影、影集、偶像劇在澎湖的拍攝地點（和澎湖電影場景之旅同一份資料，開啟時直接讀，不存裝置） ──
+    const FILM_RE = /電影|影集|偶像劇|連續劇|電視劇|拍攝|取景|拍片|劇組|場景/;
+    let filmRows = null;
+    async function filmData() {
+      if (!filmRows) {
+        const rows = await loadSheetRows(HUB_ID, { gid: '766082711' }, 15000);
+        const head = (rows[0] || []).map(h => String(h).trim()), col = n => head.indexOf(n);
+        const ix = { type: col('類型'), year: col('年份'), work: col('作品名稱'), town: col('區域(鄉市)'), vil: col('區域(村里)'), name: col('地點名稱'), scene: col('劇中場景'), sec: col('段落'), ord: col('路線順序') };
+        const v = (r, k) => ix[k] >= 0 ? String(r[ix[k]] ?? '').trim() : '';
+        // 「路線節點」只是畫路線用的點，不列出
+        filmRows = rows.slice(1).map(r => ({ type: v(r, 'type'), year: v(r, 'year'), work: v(r, 'work'), town: v(r, 'town'), vil: v(r, 'vil'), name: v(r, 'name'), scene: v(r, 'scene'), sec: v(r, 'sec'), ord: Number(v(r, 'ord')) || 999 }))
+          .filter(x => x.work && x.name && x.name !== '路線節點');
+      }
+      return filmRows;
+    }
+    // 句子裡有作品名稱（或作品名稱的一段，例如 藍調時光、師公）
+    function filmWorks(list, s) {
+      const works = [...new Set(list.map(x => x.work))];
+      const t = s.replace(FILM_RE, ' ').replace(/的|澎湖|地點|在哪裡?|哪些|有哪|資訊|推薦|一下/g, ' ');
+      const words = t.split(/\s+/).map(w => w.replace(/(?:馬公|湖西|白沙|西嶼|望安|七美)(?:市|鄉)?/g, '')).filter(w => w.length >= 2);
+      return works.filter(w => words.some(x => w.includes(x) || x.includes(w)));
+    }
+    async function films(s, must = false) {
+      let list;
+      try { list = await filmData(); } catch (_) { return must ? '拍攝場景資料讀取失敗，請確認網路後再試一次' : null; }
+      const regions = regionsIn(s);
+      const inReg = x => !regions.length || regions.includes(x.town);
+      const hit = filmWorks(list, s);
+      if (!hit.length && !must) return null;
+      const area = x => [x.town, x.vil].filter(Boolean).join('-') || '—';
+      if (hit.length === 1) {
+        const w = hit[0], spots = list.filter(x => x.work === w && inReg(x)).sort((a, b) => a.ord - b.ord);
+        const first = list.find(x => x.work === w);
+        const title = `${w}（${[first.year, first.type].filter(Boolean).join(' ')}）${regions.length ? ` ${regions.join('、')}` : ''} 拍攝場景`;
+        if (!spots.length) return `${title}：沒有資料`;
+        const rows = spots.map((x, i) => [String(i + 1).padStart(2, '0'), x.name, area(x), x.scene || '—']);
+        const text = `${title}\n\n` + spots.map((x, i) => lines(`${String(i + 1).padStart(2, '0')} ${x.name}`, `區域：${area(x)}`, x.scene && `劇中場景：${x.scene}`) + SEP).join('');
+        return { blocks: [{ type: 'title', text: `${title}　${spots.length} 個地點` }, { type: 'table', head: ['站號', '地點', '區域', '劇中場景'], rows }, { type: 'copy', label: '📋 發表用文字', text }] };
+      }
+      // 作品列表（依年份排），點一部看那部的拍攝地點
+      const pool = (hit.length ? list.filter(x => hit.includes(x.work)) : list).filter(inReg);
+      const map = new Map();
+      pool.forEach(x => { const o = map.get(x.work) || { work: x.work, year: x.year, type: x.type, n: 0, towns: new Set() }; o.n++; if (x.town) o.towns.add(x.town); map.set(x.work, o); });
+      const works = [...map.values()].sort((a, b) => a.year.localeCompare(b.year) || a.work.localeCompare(b.work));
+      if (!works.length) return `${regions.join('、')} 沒有拍攝場景資料`;
+      return { blocks: [
+        { type: 'title', text: `${regions.length ? `${regions.join('、')} ` : ''}澎湖拍攝場景　${works.length} 部作品，點一部看拍攝地點` },
+        { type: 'pick', head: ['年份', '類型', '作品', '地點數', '鄉市'], rows: works.map(o => [o.year || '—', o.type || '—', o.work, `${o.n}`, [...o.towns].join('、')]), cmds: works.map(o => `${o.work} 拍攝場景${regions.length ? ` ${regions.join(' ')}` : ''}`) }
+      ] };
+    }
     // 搜尋字詞口語化：吃飯 → 美食、好玩 → 景點、拜拜 → 廟，拿掉推薦、附近這類贅字
     function searchWords(q) {
       return q.replace(/吃飯|吃東西|餐廳|餐館|飯館|好料|美食推薦|美食店/g, ' 美食 ')
@@ -8800,6 +8850,8 @@ ${blocks.join('\n\n')}
         }
         // 只打日期：列出那天有資料的項目，點一下看那一種
         if (d.given && !d.rest) return await overview(ahead(d));
+        // 電影、影集、偶像劇的拍攝場景
+        if (FILM_RE.test(s)) return await films(s, true);
         // 其他都用複合式搜尋（和首頁搜尋一樣）：美食、景點、廟宇、其他店家，找不到再找活動
         const q = (searchWords(s.replace(/^(?:搜尋|查詢|找)\s*/, '')) || s).replace(/小七|(?<![\d-])711(?!\d)|7-?eleven|seven\s*-?\s*eleven/gi, '7-11');
         // 元宵活動名稱（例如 2027 超級龜龜）：直接查元宵，只列那個活動
@@ -8808,7 +8860,7 @@ ${blocks.join('\n\n')}
           const named = Lantern.temples().some(t => { const L = t.lantern, txt = [L.theme, L.content, L.gov].join(' '); return words.every(w => txt.includes(w)); });
           if (named) return await lantern({ regions: regionsIn(q), year: (q.match(/(20\d{2})/) || [])[1] || '', name: words });
         }
-        return (await searchPlaces(q)) || (await searchActivities(q)) || (await searchLoose(q)) || `找不到「${q}」的資料\n\n${help.replace('看不懂這句，', '')}`;
+        return (await searchPlaces(q)) || (await searchActivities(q)) || (await films(q)) || (await searchLoose(q)) || `找不到「${q}」的資料\n\n${help.replace('看不懂這句，', '')}`;
       } catch (err) {
         return '⚠️ ' + (err && err.message ? err.message : '處理失敗，請再試一次');
       }
