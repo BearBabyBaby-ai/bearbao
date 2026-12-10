@@ -8625,7 +8625,7 @@ ${blocks.join('\n\n')}
       const sp = (a, b) => ` ${a === b ? a : `${a}-${b}`} `;
       const put = (re, fn) => { s = s.replace(re, (...m) => { fuzzy = true; return fn(...m); }); };
       // 12月8號、12/8號 → 12/8
-      s = s.replace(/(\d{1,2}\s*[\/／月]\s*\d{1,2})\s*[號日]/g, '$1');
+      s = s.replace(/(\d{1,2}\s*[\/／月]\s*\d{1,2})\s*(?:號|日(?![出落沒期曆]))/g, '$1');
       put(/今晚|今早|今天(?:早上|中午|下午|晚上)|今日|今天/g, () => ' 今天 ');
       put(/明早|明晚|明天(?:早上|中午|下午|晚上)|明日/g, () => ' 明天 ');
       put(/大後天/g, () => ` ${addDays(t, 3)} `);
@@ -8640,7 +8640,7 @@ ${blocks.join('\n\n')}
       put(/下\s*(?:個)?\s*(?:週末|周末|禮拜六日|星期六日)/g, () => sp(addDays(sat, 7), addDays(sat, 8)));
       put(/(?:這|本)?\s*(?:個)?\s*(?:週末|周末|禮拜六日|星期六日)/g, () => sp(dow === 0 ? t : sat, dow === 0 ? t : addDays(sat, 1)));
       // 下週三、這週六、星期五、禮拜天
-      put(/(下|這|本)?\s*(?:個)?\s*(?:週|周|星期|禮拜)\s*([一二三四五六日]|天(?!氣|數))/g, (m, w, d) => {
+      put(/(下|這|本)?\s*(?:個)?\s*(?:週|周|星期|禮拜)\s*([一二三四五六]|日(?![出落沒期曆子])|天(?!氣|數))/g, (m, w, d) => {
         const n = WDN[d];
         if (w === '下') return ` ${addDays(t, toSun + 1 + (n === 0 ? 6 : n - 1))} `;
         return ` ${addDays(t, w ? (n === 0 ? toSun : Math.max(0, n - (dow === 0 ? 7 : dow))) : (n - dow + 7) % 7)} `;
@@ -8665,8 +8665,8 @@ ${blocks.join('\n\n')}
       s = s.replace(/請問|麻煩|幫我|幫忙|告訴我|給我|我想知道|想知道|我想|想要|查一下|找一下|看一下|一下|看看|有沒有|有哪些|哪些|怎麼樣|怎樣|如何|狀況|情況|喔|哦|欸|唷|嘛/g, ' ');
       // 奎壁山能不能走、步道有沒有露出 → 分海
       if (/奎壁山/.test(s) && /走|步道|通行|過去|露出|能去|可去/.test(s) && !/分海|摩西|潮/.test(s)) s += ' 分海 ';
-      // 日出、日落幾點：分海表格裡有日出／日沒
-      if (/日出|日落|日沒|看夕陽時間/.test(s) && !/分海|摩西|潮/.test(s)) s = s.replace(/日出|日落|日沒|看夕陽時間|幾點|時間/g, ' ') + ' 分海 ';
+      // 日出、日落幾點：直接回答日出、日沒時間（不放進分海）
+      if (/日出|日落|日沒|太陽.{0,4}(?:下山|出來|升起)|天亮|天黑/.test(s) && !/分海|摩西|潮/.test(s)) s = s.replace(/日出|日落|日沒|太陽.{0,4}(?:下山|出來|升起)|天亮|天黑|幾點|時間|什麼時候|何時|是/g, ' ') + ' 〔日出日沒〕 ';
       s = s.replace(/\s+/g, ' ').trim();
       return { s, fuzzy };
     }
@@ -8782,6 +8782,72 @@ ${blocks.join('\n\n')}
       if (keep.length === toks.length || !keep.some(x => x.kind !== 'regions')) return null;
       return await searchPlaces(keep.map(x => x.text).join(' '));
     }
+    // 問「XX電話」「XX地址」「XX幾點開」：結果在 5 筆以內就在最上面直接寫出答案
+    function fieldAnswer(found, raw) {
+      const field = /電話/.test(raw) ? '電話' : /地址|在哪|怎麼去/.test(raw) ? '地址' : /營業時間|幾點開|幾點關|開到幾點|幾點到幾點|有開嗎|有沒有開|營業/.test(raw) ? '營業時間' : '';
+      if (!field || !found || typeof found !== 'object' || !found.blocks) return found;
+      const tb = found.blocks.find(b => b.type === 'table' && b.head && b.head.includes(field) && b.rows && b.rows.length && b.rows.length <= 8);
+      if (!tb) {
+        // 只有一筆（資料框）：從資料框裡找那一欄
+        if (found.blocks.some(b => b.type === 'table')) return found;   // 多筆的表格已經有那一欄
+        const re = new RegExp(`${field}：([^\\n]+)`), hit = found.blocks.map(b => String(b.text || '')).find(x => re.test(x));
+        if (!hit) return found;
+        const nm = (hit.match(/(?:店名|景點名稱|廟宇名稱|名稱)：([^\n]+)/) || [])[1] || '';
+        return { ...found, blocks: [{ type: 'title', text: `${nm}　${field}：${hit.match(re)[1]}`.trim() }, ...found.blocks] };
+      }
+      const ni = tb.head.findIndex(h => /店名|景點名稱|廟宇名稱|名稱/.test(h)), fi = tb.head.indexOf(field);
+      if (ni < 0) return found;
+      const lines = tb.rows.map(r => `${r[ni]}　${field}：${r[fi] && r[fi] !== '—' ? r[fi] : '沒有資料'}`);
+      return { ...found, blocks: [{ type: 'title', text: lines.join('\n') }, ...found.blocks] };
+    }
+    // 日出、日沒：單日一句話；日期區段一張橫向表格（日期在上面一排）
+    async function sunAnswer(days) {
+      if (!(await ensureTide())) return '日出日沒資料讀取失敗，請確認網路後再試一次';
+      const t = todayKey(), name = k => k === t ? '今天' : k === addDays(t, 1) ? '明天' : k === addDays(t, 2) ? '後天' : '';
+      const of = k => { const i = tideDayInfo(k); return i && i.sunrise && i.sunset && i.sunrise !== '--:--' ? i : null; };
+      if (days.length === 1) {
+        const k = days[0], i = of(k);
+        return i ? `${name(k)}${wk(k)}　🌅 日出 ${i.sunrise}　🌇 日沒 ${i.sunset}` : `${wk(k)} 日出日沒：尚無資訊`;
+      }
+      const infos = days.map(of);
+      if (infos.every(i => !i)) return `${md(days[0])}–${md(days[days.length - 1])} 日出日沒：尚無資訊`;
+      const title = `${md(days[0])}–${md(days[days.length - 1])} 日出日沒`;
+      return { blocks: [{ type: 'title', text: title }, { type: 'table', title, head: ['項目', ...days.map(k => wk(k).replace('（', '\n（'))], rows: [['🌅 日出', ...infos.map(i => i ? i.sunrise : '尚無資訊')], ['🌇 日沒', ...infos.map(i => i ? i.sunset : '尚無資訊')]], copyBtn: true }] };
+    }
+    // 潮汐問一件事：現在漲潮還是退潮（看下一次是滿潮還是乾潮）；什麼時候退潮／滿潮（只列那一種）
+    async function tideAnswer(s, raw, key, now) {
+      let fc = null;
+      try { if (!forecastRows) forecastRows = await fetchForecastRows(); fc = forecastRows; } catch (_) { return '潮汐資料讀取失敗，請確認網路後再試一次'; }
+      const places = ['奎壁山', ...TIDE_PLACES].filter(p => s.includes(p));
+      const list = places.length ? places : ['馬公'];
+      const dayOf = async (place, k) => {
+        if (place !== '奎壁山') return forecastDay(fc, place, k) || null;
+        if (!(await ensureTide())) return null;
+        const info = tideDayInfo(k);
+        return info.hasData ? info.points.filter(p => p.type === 'hi' || p.type === 'lo').map(p => ({ type: p.label, time: hm2(p.t), height: p.h })) : null;
+      };
+      const ht = x => Number.isFinite(x.height) ? `（${x.height}cm）` : '';
+      const out = [];
+      if (now) {
+        const tw = new Date(Date.now() + 8 * 3600e3), cur = `${pad2(tw.getUTCHours())}:${pad2(tw.getUTCMinutes())}`, tk = todayKey();
+        for (const place of list) {
+          const evs = [...((await dayOf(place, tk)) || []).map(x => ({ ...x, k: tk })), ...((await dayOf(place, addDays(tk, 1))) || []).map(x => ({ ...x, k: addDays(tk, 1) }))];
+          const next = evs.find(x => x.k > tk || x.time > cur);
+          if (!next) { out.push(`${place}：尚無資訊`); continue; }
+          out.push(`現在${place}正在${next.type === '滿潮' ? '漲潮' : '退潮'}，下一次${next.type} ${next.k === tk ? '' : '明天 '}${next.time}${ht(next)}`);
+        }
+        return out.join('\n');
+      }
+      const want = /退潮|乾潮/.test(s) && !/漲潮|滿潮/.test(s) ? '乾潮' : /漲潮|滿潮/.test(s) && !/退潮|乾潮/.test(s) ? '滿潮' : '';
+      if (!want) return null;
+      for (const place of list) {
+        const day = await dayOf(place, key);
+        const hits = day ? day.filter(x => x.type === want) : [];
+        out.push(`${place} ${want}：${hits.length ? hits.map(x => `${x.time}${ht(x)}`).join('、') : '尚無資訊'}`);
+      }
+      const t = todayKey(), nm = key === t ? '今天' : key === addDays(t, 1) ? '明天' : key === addDays(t, 2) ? '後天' : '';
+      return `${nm}${wk(key)}\n${out.join('\n')}`;
+    }
     // 熊寶系統目前載入的版本與網站上的最新版本（版本號在 sw.js 第一行）
     const verOf = async () => { try { const t = await (await fetch(`sw.js?t=${Date.now()}`, { cache: 'no-store' })).text(); const m = t.match(/-(v\d+)'/); return m ? m[1] : ''; } catch (_) { return ''; } };
     const loadedVer = verOf();
@@ -8835,6 +8901,18 @@ ${blocks.join('\n\n')}
         if (!s) return help;
         // 口語問天氣、沒寫鄉市：直接用目前選的鄉市回答（不再先問鄉市）
         if (nat.fuzzy && WX_RE.test(s) && !WX_AREA.some(([w]) => s.includes(w))) s += ` ${(Wx.areas.includes(Wx.area) ? Wx.area : '馬公市').slice(0, 2)}`;
+        if (s.includes('〔日出日沒〕')) {
+          s = s.replace('〔日出日沒〕', ' ');
+          const r = takeRange(s), d0 = takeDate(s.replace(RANGE_RE, ' '));
+          if ((r && r.bad) || d0.bad) return '日期不正確，請再確認一次';
+          return await sunAnswer(r ? r.days : [ahead(d0)]);
+        }
+        // 潮汐問一件事就直接回答：現在漲潮還是退潮、今天什麼時候退潮、幾點滿潮
+        if (/漲潮|退潮|滿潮|乾潮/.test(s) && (/現在|目前|正在/.test(raw) || /什麼時候|幾點|何時|時間/.test(raw)) && !takeRange(s)) {
+          const d1 = takeDate(s);
+          const a = await tideAnswer(s, raw, ahead(d1), /現在|目前|正在/.test(raw));
+          if (a) return a;
+        }
         const intent = !/元宵|乞龜/.test(s) ? intentOf(s) : null;
         if (intent) return await dayItemsTable(intent.days, intent.kind, intent.regions);
         // 查機位：「12/02-12/04 台北>澎湖 4位」「11/28 松山 2人 機位」（台灣本島 → 澎湖；只查航空公司官網）
@@ -9044,7 +9122,8 @@ ${blocks.join('\n\n')}
         // 打的是美食、景點、廟宇、店家這類分類字時先找店家景點；其他字（機場、警察局…）先找公務單位
         const catWord = (await places()) && PlaceSearch.explain(q).some(t => ['sheets', 'mainCategories', 'subCategories', 'deities'].includes(t.kind));
         if ((await places()) && PlaceSearch.explain(q).every(t => ['regions', 'locations', 'villages', 'or'].includes(t.kind))) { const r = await searchPlaces(q); if (r) return r; }
-        return (catWord ? null : await searchGov(q)) || (await searchPlaces(q)) || (catWord ? await searchGov(q) : null) || (await searchActivities(q)) || (await films(q)) || (await searchLoose(q)) || `找不到「${q}」的資料`;
+        const found = (catWord ? null : await searchGov(q)) || (await searchPlaces(q)) || (catWord ? await searchGov(q) : null) || (await searchActivities(q)) || (await films(q)) || (await searchLoose(q)) || `找不到「${q}」的資料`;
+        return fieldAnswer(found, raw);
       } catch (err) {
         return '⚠️ ' + (err && err.message ? err.message : '處理失敗，請再試一次');
       }
