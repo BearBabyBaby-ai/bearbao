@@ -7515,6 +7515,17 @@ ${blocks.join('\n\n')}
         if (!m[1]) { from = past(from); to = `${from.slice(0, 4)}${to.slice(4)}`; if (to < from) to = `${Number(from.slice(0, 4)) + 1}${to.slice(4)}`; }
         return { from, to, label: `${from}－${to.slice(0, 4) === from.slice(0, 4) ? to.slice(5) : to}`, rest: t.replace(m[0], ' ') };
       }
+      // 單日：今天、昨天、前天、12/10、2026/12/10、12月10日
+      const one = k => ({ from: k, to: k, label: k === today ? `${k}（今天）` : k === addDays(today, -1) ? `${k}（昨天）` : k === addDays(today, -2) ? `${k}（前天）` : k, rest: t.replace(m[0], ' ') });
+      if ((m = t.match(/今天|今日|昨天|昨日|前天/))) return one(addDays(today, /昨/.test(m[0]) ? -1 : m[0] === '前天' ? -2 : 0));
+      if ((m = t.match(/(?:(\d{4})\s*[\/.年]\s*)?(\d{1,2})\s*[\/月]\s*(\d{1,2})\s*日?/))) {
+        const k = `${m[1] || y}/${pad2(m[2])}/${pad2(m[3])}`;
+        return one(m[1] ? k : past(k));
+      }
+      // 上週（上星期、上禮拜）、上個月
+      const dow = new Date(keyToUTC(today)).getUTCDay(), mon = addDays(today, dow === 0 ? -6 : 1 - dow);
+      if ((m = t.match(/上\s*(?:個)?\s*(?:週|周|星期|禮拜)/))) { const f = addDays(mon, -7), e = addDays(mon, -1); return { from: f, to: e, label: `${f}－${e.slice(5)}`, rest: t.replace(m[0], ' ') }; }
+      if ((m = t.match(/上\s*個\s*月|上月/))) { const ym = addDays(`${today.slice(0, 7)}/01`, -1).slice(0, 7); return { from: `${ym}/01`, to: `${ym}/31`, label: ym, month: ym, rest: t.replace(m[0], ' ') }; }
       if ((m = t.match(/(?:(\d{4})\s*[\/.年]\s*)?(\d{1,2})\s*月(?!\s*\d)|(\d{4})\s*[\/.]\s*(\d{1,2})(?![\d\/])/))) {
         const yy = m[1] || m[3], mm = pad2(m[2] || m[4]);
         let ym = `${yy || y}/${mm}`;
