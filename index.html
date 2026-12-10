@@ -7900,6 +7900,28 @@ ${blocks.join('\n\n')}
         rows.sort((x, y) => String(x[0]).localeCompare(String(y[0])));
       }
       const area = regions.length ? `${regions.join('、')} ` : '';
+      // 這段時間沒有活動：改列接下來最近的活動（含元宵活動），不只回「沒有活動」
+      if (!rows.length && kind === '活動') {
+        const to = days[days.length - 1], next = [];
+        try { if (typeof Cal !== 'undefined' && Cal.load) await Cal.load(); } catch (_) { /* 沒有活動資料 */ }
+        const hidden = it => (CFG.calendarHidden || []).includes(it.cat) || it.cat === '縣府政策';
+        (typeof Cal !== 'undefined' ? Cal.all() : []).filter(it => it.src === 'activity' && it.cat !== '元宵活動' && !hidden(it) && it.start > to && inArea(it))
+          .forEach(it => next.push([it.start, it.start === it.end ? it.start : `${it.start}–${it.end}`, plainText(it.name), it.cat || '', it.place || it.unit || '']));
+        if (await places()) {
+          const groups = new Map();
+          for (const d of Lantern.temples()) {
+            const g = Lantern.period(d);
+            if (!g || g.start <= to || (regions.length && !regions.includes(d.region))) continue;
+            const name = Lantern.actName(d), k = Lantern.actKey(name), o = groups.get(k) || { name, n: 0, a: g.start, b: g.end };
+            o.n++; if (g.start < o.a) o.a = g.start; if (g.end > o.b) o.b = g.end;
+            groups.set(k, o);
+          }
+          for (const g of groups.values()) next.push([g.a, g.a === g.b ? g.a : `${g.a}–${g.b}`, g.name, '元宵活動', `參加廟宇 ${g.n} 間`]);
+        }
+        next.sort((x, y) => x[0].localeCompare(y[0]) || x[2].localeCompare(y[2]));
+        if (!next.length) return `${area}${span}沒有${label}，之後也還沒有活動資料`;
+        return { blocks: [{ type: 'title', text: `${area}${span}沒有活動，接下來的活動` }, { type: 'table', head: ['日期', '名稱', '類別', '地點'], rows: next.slice(0, 10).map(r => r.slice(1)) }] };
+      }
       if (!rows.length) return `${area}${span}沒有${label}`;
       return { blocks: [{ type: 'title', text: `${area}${span}${label}` }, { type: 'table', head: ['日期時間', '名稱', '類別', kind === '活動' ? '地點' : '說明'], rows }] };
     }
@@ -8525,7 +8547,7 @@ ${blocks.join('\n\n')}
       put(/下\s*個\s*月|下月/g, () => { const f = addDays(mEnd(t), 1); return sp(f, mEnd(f)); });
       put(/(?:這|本)\s*(?:個)?\s*月/g, () => sp(t, mEnd(t)));
       // 最近、近期、接下來（後面接「的」是最近的店家，不算時間）
-      put(/最近(?!的)|近期|近日|接下來|未來|往後|之後幾天/g, () => sp(t, addDays(t, 6)));
+      put(/最近(?!的?\s*(?:7-?11|711|小七|超商|便利商店|加油站|店|廁所|停車場|景點|廟|美食|餐廳|早餐|午餐|晚餐|宵夜))的?|近期|近日|接下來|未來|往後|之後幾天/g, () => sp(t, addDays(t, 6)));
       // 口語的贅字
       s = s.replace(/請問|麻煩|幫我|幫忙|告訴我|給我|我想知道|想知道|我想|想要|查一下|找一下|看一下|一下|看看|有沒有|有哪些|哪些|怎麼樣|怎樣|如何|狀況|情況|喔|哦|欸|唷|嘛/g, ' ');
       // 奎壁山能不能走、步道有沒有露出 → 分海
