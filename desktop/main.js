@@ -151,6 +151,9 @@ function buildTray() {
   tray.setToolTip('熊寶系統');
   trayMenu = () => Menu.buildFromTemplate([
     { label: '開啟熊寶系統', click: () => showWin() },
+    // 熊寶系統各頁（含財務；財務只在熊寶系統電腦版的熊寶桌寵選單）
+    ...[['首頁', 'home'], ['月曆', 'calendar'], ['潮汐', 'tide'], ['地圖', 'map'], ['航班', 'flight'], ['提醒', 'remind'], ['財務', 'finance']].map(([label, view]) => ({ label, click: () => showWin(view) })),
+    { type: 'separator' },
     { label: petLabel(), enabled: pet.ready(), click: () => pet.setHidden(!pet.isHidden()) },
     { label: '熊寶工作模式', type: 'checkbox', checked: pet.isDesk(), enabled: pet.ready(), click: item => pet.setDesk(item.checked) },
     { label: '開機自動啟動', type: 'checkbox', checked: autoStartOn(), click: item => { setAutoStart(item.checked); refreshTray(); } },

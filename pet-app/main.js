@@ -7,7 +7,7 @@ const pet = require('./pet/src/index');
 pet.register();
 
 const URL_HOME = 'https://bearbabybaby-ai.github.io/bearbao/';
-const SYS_PAGES = [['首頁', 'home'], ['月曆', 'calendar'], ['潮汐', 'tide'], ['地圖', 'map'], ['航班', 'flight'], ['提醒', 'remind'], ['財務', 'finance']];
+const SYS_PAGES = [['首頁', 'home'], ['月曆', 'calendar'], ['潮汐', 'tide'], ['地圖', 'map'], ['航班', 'flight'], ['提醒', 'remind']];   // 獨立版不負責查帳：不放財務
 let tray = null;
 
 if (!app.requestSingleInstanceLock()) {
