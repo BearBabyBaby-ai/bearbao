@@ -7866,12 +7866,12 @@ ${blocks.join('\n\n')}
       const FIXED = /聖誕|元旦|國慶|和平紀念|勞動節|兒童節|婦女節|教師節|光復節|行憲|跨年/;
       const yearly = it => it.yearly || (it.cat === '節日' && it.start === it.end && FIXED.test(plainText(it.name)));
       const when = it => yearly(it) ? (() => { const k = `${t.slice(0, 4)}${it.start.slice(4)}`; return k >= t ? k : `${Number(t.slice(0, 4)) + 1}${it.start.slice(4)}`; })() : it.start;
-      const up = list.filter(it => yearly(it) || it.end >= t).sort((a, b) => when(a).localeCompare(when(b)));
-      const past = list.filter(it => !yearly(it) && it.end < t).sort((a, b) => b.end.localeCompare(a.end));
-      const pick = [...up, ...past].slice(0, 10);
-      const rows = pick.map(it => { const a = when(it), b = yearly(it) ? a : it.end; return [a === b ? a : `${a}–${b}`, plainText(it.name), it.cat || '', it.place || it.unit || it.range || '']; });
-      const styles = pick.map(it => { const c = yearly(it) || it.end >= t ? ['#1565c0', '#e3eefb'] : ['#6b6b6b', '#efefef']; return [[c[0], '#ffffff'], [c[1], '#000000'], [c[1], '#000000'], [c[1], '#000000']]; });
-      return { blocks: [{ type: 'title', text: query }, { type: 'table', head: ['日期', '名稱', '類別', '地點'], rows, styles }] };
+      // 過期的不列（照熊熊綜合系統、熊寶系統的過期隱藏）；依日期時間先後排
+      const pick = list.filter(it => yearly(it) || it.end >= t).sort((a, b) => when(a).localeCompare(when(b)) || String(a.time || '').localeCompare(String(b.time || ''))).slice(0, 10);
+      if (!pick.length) return `「${query}」目前沒有還沒過的資料`;
+      const rows = pick.map(it => { const a = when(it), b = yearly(it) ? a : it.end; return [[a === b ? a : `${a}–${b}`, it.time].filter(Boolean).join(' '), plainText(it.name), it.cat || '', it.place || it.unit || it.range || '']; });
+      const styles = pick.map(() => [['#1565c0', '#ffffff'], ['#e3eefb', '#000000'], ['#e3eefb', '#000000'], ['#e3eefb', '#000000']]);
+      return { blocks: [{ type: 'title', text: query }, { type: 'table', head: ['日期時間', '名稱', '類別', '地點'], rows, styles }] };
     }
 
     /* ── 公務單位（機場、郵局、鄉公所、遊客中心、警察局…）：名稱、類別對到就列 ── */
