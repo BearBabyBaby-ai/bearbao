@@ -8476,13 +8476,13 @@ ${blocks.join('\n\n')}
         let k = key, sl = slots(k, a, b), label = key === t ? `今天${name}` : key === addDays(t, 1) ? `明天${name}` : key === addDays(t, 2) ? `後天${name}` : `${Number(key.slice(5, 7))}/${Number(key.slice(8))} ${name}`;
         // 今天這個時段已經過了：回答明天的
         if (!sl.length && key === t) { k = addDays(t, 1); sl = slots(k, a, b); label = `明天${name}`; }
-        if (!sl.length) return `${ic} ${label}：只有今明兩天有分時段預報`;
+        if (!sl.length) return [`${ic} ${label}`, '—', '只有今明兩天有分時段預報', '—', '—', '—', '—'];
         const nums = f => sl.map(f).filter(x => x != null && !Number.isNaN(x));
         const rng = arr => !arr.length ? '—' : Math.min(...arr) === Math.max(...arr) ? `${Math.min(...arr)}°C` : `${Math.min(...arr)}～${Math.max(...arr)}°C`;
         const temps = nums(h => h.temp), feels = nums(h => h.feel), pops = nums(h => h.pop), bfts = nums(h => { const m = String(h.bft || "").match(/\d+/); return m ? Number(m[0]) : null; });
         const wxs = sl.map(h => h.wx).filter(Boolean), wx = wxs.sort((x, y) => wxs.filter(v => v === y).length - wxs.filter(v => v === x).length)[0] || '';
         const big = bfts.length ? Math.max(...bfts) : null, top = sl.find(h => (String(h.bft || "").match(/\d+/) || [])[0] == big) || sl[0];
-        return `${ic} ${label}（${hh(Math.max(a, 0))}–${hh(b)} 時）：${wx ? Wx.ICON(wx)[1] : ''}，${rng(temps)}${feels.length ? `（體感 ${rng(feels)}）` : ''}${pops.length ? `，降雨 ${Math.max(...pops)}%` : ''}${big != null ? `，${Wx.dirOf(top.dir)} ${Wx.bftTxt(top.bft)}` : ''}`;
+        return [`${ic} ${label}`, `${hh(Math.max(a, 0))}–${hh(b)} 時`, wx ? Wx.ICON(wx).join(' ') : '—', rng(temps), feels.length ? rng(feels) : '—', pops.length ? `${Math.max(...pops)}%` : '—', big != null ? `${Wx.dirOf(top.dir)} ${Wx.bftTxt(top.bft)}` : '—'];
       });
     }
     async function weather(s, key, word = true, periods = []) {
@@ -8509,7 +8509,9 @@ ${blocks.join('\n\n')}
       if (periods.length) {
         const diff = lo != null && hi != null ? `🌡️ 溫差：最低 ${lo}°C、最高 ${hi}°C，相差 ${hi - lo} 度${hi - lo >= 8 ? '，早晚要多帶件外套' : ''}` : '';
         const extra = [/溫差/.test(s) && diff, /雨|傘/.test(s) && rain, /風/.test(s) && wind, /浪|出海|海況/.test(s) && sea];
-        return [head, ...wxPeriodLines(w, key, periods), ...extra].filter(Boolean).join('\n');
+        const rows = wxPeriodLines(w, key, periods);
+        const styles = rows.map((_, i) => { const [deep, light] = LED_PAL[i % LED_PAL.length]; return [[deep, '#ffffff'], ...Array(6).fill([light, '#000000'])]; });
+        return { blocks: [{ type: 'title', text: head }, { type: 'table', head: ['時段', '時間', '天氣', '溫度', '體感', '降雨', '風'], rows, styles }, ...extra.filter(Boolean).map(x => ({ type: 'text', text: x }))] };
       }
       const lines = /下雨|降雨|帶傘|雨傘/.test(s) ? [head, rain, temp, feel, wind, sea] : /出海|海況|浪況/.test(s) ? [head, sea, wind, feel, rain, temp] : /風浪|風大|浪大|颳風|刮風/.test(s) ? [head, feel, wind, sea, rain, temp] : /冷|熱|穿什麼|外套/.test(s) ? [head, temp, feel, rain, wind, sea] : [head, temp, rain, feel, wind, sea];
       return lines.filter(Boolean).join('\n');
@@ -9135,7 +9137,7 @@ ${blocks.join('\n\n')}
           if (dateTyped && !areaTyped) return pickPlace(`${r ? `${r.from}-${r.to}` : d.key} 天氣 選地點`);
           if (r) return await weatherRange(s, r);
           const w1 = await weather(s, d.key, !d.given || /今天|明天|後天|昨天/.test(s), wxPer);
-          return /失敗|只能查|尚無資訊/.test(w1) ? w1 : { blocks: [{ type: 'pub', text: w1 }] };
+          return typeof w1 !== 'string' || /失敗|只能查|尚無資訊/.test(w1) ? w1 : { blocks: [{ type: 'pub', text: w1 }] };
         }
         // 奎壁山分海、潮汐（日期已過沒寫年份就是明年）；「奎壁山」加日期也是查分海
         const isTide = /潮汐|漲潮|退潮|滿潮|乾潮|潮水/.test(s);
