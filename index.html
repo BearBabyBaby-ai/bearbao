@@ -7877,7 +7877,7 @@ ${blocks.join('\n\n')}
         const OTHER_TXT = raw => lines(`名稱：${raw['名稱'] || raw['店名'] || '未提供名稱'}`, valid(raw['地址']) && `地址：${raw['地址']}`, valid(raw['電話']) && `電話：${raw['電話']}`, valid(raw['營業時間']) && `營業時間：${raw['營業時間']}`, valid(raw['短網址']) && `短網址：${raw['短網址']}`);
         const SPEC = {
           '美食': { head: ['區域', '店名', '推薦菜色', '營業時間', '電話', '地址'], row: r => [cell(PlaceSearch.getFoodName(r)), cell(F(r, '推薦菜色／行程')), cell(F(r, '營業時間')), cell(F(r, '電話')), cell(F(r, '地址'))], txt: r => foodItem(r, true), unit: '家' },
-          '景點': { head: ['區域', '景點名稱', '地址'], row: r => [cell(r['景點名稱']), cell(r['地址'])], txt: r => pubText(spotItem(r)), unit: '個' },
+          '景點': { head: ['區域', '景點名稱'], row: r => [cell(r['景點名稱'])], txt: r => pubText(spotItem(r)), unit: '個' },
           '廟宇': { head: ['區域', '廟宇名稱', '主祀', '地址', '電話'], row: r => [cell(r['廟宇名稱']), cell(r['主祀']), cell(r['地址']), cell(r['電話'])], txt: r => pubText(templeItem(r)), unit: '間' },
           '其他店家': { head: ['區域', '名稱', '營業時間', '地址', '電話'], row: r => [cell(r['名稱'] || r['店名']), cell(r['營業時間']), cell(r['地址']), cell(r['電話'])], txt: r => OTHER_TXT(r), unit: '家' }
         };
