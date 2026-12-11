@@ -76,8 +76,16 @@
   }
   setInterval(sendMask, 120);
 
-  let hit = false, down = null, dragging = false;
+  let hit = false, down = null, dragging = false, desk = false;
   let headSince = 0, lastPet = 0;
+
+  // 主程式通知：工作模式開關（工作模式熊寶不能抓，拉動時不進入拖曳狀態）
+  window.pet.on('desk', on => { desk = !!on; });
+  // 主程式通知：滑鼠其實已經放開（放開的訊息沒收到，例如工作模式拉到熊寶外面才放開）→ 清掉按住、拖曳的狀態
+  window.pet.on('reset', () => {
+    down = null; dragging = false; headSince = 0;
+    document.body.classList.remove('dragging');
+  });
 
   function onHead(clientY) { return (clientY - PAD) / SCALE < 200; }
 
@@ -91,6 +99,13 @@
   function onMove(e) {
     if (down) {
       if (!dragging && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) {
+        // 工作模式：熊寶固定不動，拉動就當作沒按（不進入拖曳，關掉工作模式後才能正常抓）
+        if (desk) {
+          try { document.body.releasePointerCapture(e.pointerId); } catch (_) { /* 忽略 */ }
+          down = null;
+          window.pet.press(false);
+          return;
+        }
         dragging = true;
         headSince = 0;
         document.body.classList.add('dragging');
@@ -105,6 +120,9 @@
 
   document.addEventListener('pointerdown', e => {
     if (e.button !== 0 || !hit) return;
+    // 每次按下都是新的一次：上一次沒收到放開時留下的拖曳狀態一律清掉
+    dragging = false;
+    document.body.classList.remove('dragging');
     down = { x: e.clientX, y: e.clientY, t: performance.now() };
     window.pet.press(true);
     try { document.body.setPointerCapture(e.pointerId); } catch (_) { /* 忽略 */ }

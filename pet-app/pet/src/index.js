@@ -193,6 +193,7 @@ function createBear(opts = {}) {
   win.loadURL('bearbao://app/src/pet.html');
   win.webContents.on('did-finish-load', () => {
     h.ready = true;
+    win.webContents.send('desk', desk);
     for (const [c, d] of h.queue) win.webContents.send(c, d);
     h.queue = [];
     if (!hidden) win.showInactive();
@@ -302,8 +303,12 @@ function loop() {
       // 防卡住一：滑鼠已經放開，熊寶卻還以為被抓著（放開的訊息沒收到）→ 直接放開
       if (btn === false) {
         if (bear.mode === 'drag' && now - (h0?.dragSince || now) > 300) bear.onDragEnd();
-        if (h0 && h0.pressed && bear.mode !== 'drag') h0.pressed = false;
-      }
+        // 滑鼠放開超過 0.3 秒畫面還以為按著（放開的訊息沒收到）→ 主程式和畫面都清掉按住的狀態
+        if (h0 && h0.pressed && bear.mode !== 'drag') {
+          if (!h0.upSince) h0.upSince = now;
+          else if (now - h0.upSince > 300) { h0.pressed = false; h0.upSince = 0; if (h0.ready && !h0.win.isDestroyed()) h0.win.webContents.send('reset'); }
+        }
+      } else if (h0) h0.upSince = 0;
       if (h0) { if (bear.mode === 'drag') { if (!h0.dragSince) h0.dragSince = now; } else h0.dragSince = 0; }
       bear.tick(dt);
       const h = handles.get(bear);
@@ -493,6 +498,15 @@ function setDesk(on, save = true) {
   desk = !!on;
   if (save) { try { fs.writeFileSync(deskFile(), JSON.stringify({ on: desk })); } catch (_) { /* 略過 */ } }
   if (!started) return;
+  // 開關工作模式時把滑鼠狀態全部歸零（按住、拖曳、可抓），關掉後游標一碰到熊寶就能抓
+  for (const [b, h] of handles) {
+    if (h.win.isDestroyed()) continue;
+    h.pressed = false; h.upSince = 0;
+    if (b.mode === 'drag') { try { b.onDragEnd(); } catch (_) { /* 略過 */ } }
+    h.interactive = false;
+    h.win.setIgnoreMouseEvents(true);
+    if (h.ready) { h.win.webContents.send('reset'); h.win.webContents.send('hover', false); h.win.webContents.send('desk', desk); }
+  }
   if (desk) {
     for (const b of [...bears]) if (b.clone) removeClone(b);
     mainBear?.setDesk(true);
