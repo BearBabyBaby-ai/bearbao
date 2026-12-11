@@ -7795,8 +7795,26 @@ ${blocks.join('\n\n')}
     // 區域：鄉市-村里（例如 馬公市-中央里）；同一區域放在一起（依鄉市順序、村里、名稱排序）
     const areaOf = d => { const r = d.raw || {}, r1 = valid(r['區域(鄉市)']) ? r['區域(鄉市)'] : (d.region || ''), r2 = valid(r['區域(村里)']) ? r['區域(村里)'] : ''; return `${r1}${r1 && r2 ? '-' : ''}${r2}` || '其他'; };
     const byArea = list => { const order = x => { const i = regionOrder.indexOf(x); return i < 0 ? 99 : i; }; return list.slice().sort((a, b) => order(a.region) - order(b.region) || areaOf(a).localeCompare(areaOf(b), 'zh-Hant') || String(a.name || '').localeCompare(String(b.name || ''), 'zh-Hant')); };
-    async function searchPlaces(query) {
+    // 結果很多、跨好幾個鄉市又沒指定區域：先列鄉市讓使用者選（二級層級），選「全部」才整份列出
+    const PICK_MIN = 20;
+    // counter：照那個區域實際查詢會列出的筆數算（白沙鄉不含所屬離島、望安鄉不含將軍花嶼東吉等，和點進去的結果一致）
+    async function regionPick(query, list, counter) {
+      if (list.length <= PICK_MIN) return null;
+      const labels = counter ? ['馬公市', '湖西鄉', '白沙鄉', '吉貝', '西嶼鄉', '望安鄉', '七美鄉'] : regionOrder;
+      const rows = [], cmds = [];
+      for (const r of labels) {
+        const n = counter ? await counter(`${r} ${query}`) : list.filter(d => d.region === r).length;
+        if (Number(n) > 0) { rows.push([r, `${n}`]); cmds.push(`${r} ${query}`); }
+      }
+      if (rows.length < 2) return null;
+      rows.push(['全部', `${list.length}`]); cmds.push(`全部 ${query}`);
+      return { blocks: [{ type: 'title', text: `${query}　共 ${list.length} 筆，點要查詢的區域` }, { type: 'pick', head: ['查詢區域', '筆數'], rows, cmds }] };
+    }
+    async function searchPlaces(query, opt = {}) {
       if (!(await places())) return '資料讀取失敗，請確認網路後再試一次';
+      const allAsk = /全部/.test(query);
+      query = query.replace(/全部/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!query) return null;
       // 「主祀 媽祖」「主祀媽祖」：主祀、主神只是說明要查神明，搜尋時拿掉
       const sq = query.replace(/主祀|主神/g, ' ').replace(/\s+/g, ' ').trim() || query;
       const found = PlaceSearch.search(sq);
@@ -7828,6 +7846,18 @@ ${blocks.join('\n\n')}
       const temples = groups.length === 1 && groups[0][0] === '廟宇' ? groups[0][1] : [];
       const byDeity = words.length > 0 && temples.length > 0 && words.every(w => temples.some(d => PlaceSearch.deityHit((d.raw || {})['主祀'] || '', w)));
       const deityAsked = /主祀|主神/.test(query) || toks.some(t => t.kind === 'deities') || byDeity;
+      // 好幾種（美食、景點、廟宇、其他店家）加起來很多：先選要看哪一種
+      const allN = groups.reduce((n, [, list]) => n + list.length, 0);
+      if (opt.count) return allN;
+      if (!allAsk && groups.length > 1 && allN > PICK_MIN) {
+        const rows = groups.map(([t, list]) => [t, `${list.length}`]), cmds = groups.map(([t]) => `${query} ${t}`);
+        rows.push(['全部', `${allN}`]); cmds.push(`全部 ${query}`);
+        return { blocks: [{ type: 'title', text: `${query}　共 ${allN} 筆，點要查詢的類別` }, { type: 'pick', head: ['查詢類別', '筆數'], rows, cmds }] };
+      }
+      if (!allAsk && !regionsIn(query).length && !/北環|南環|東環|澎南|市區|吉貝/.test(query)) {
+        const pk = await regionPick(query, groups.flatMap(([, list]) => list), q2 => searchPlaces(q2, { count: true }));
+        if (pk) return pk;
+      }
       if (deityAsked && groups.length === 1 && groups[0][0] === '廟宇') {
         const list = byArea(groups[0][1]);
         const cell = v => valid(v) ? String(v) : '—';
@@ -7938,6 +7968,9 @@ ${blocks.join('\n\n')}
     /* ── 公務單位（機場、郵局、鄉公所、遊客中心、警察局…）：名稱、類別對到就列 ── */
     async function searchGov(query) {
       if (!(await places())) return null;
+      const allAsk = /全部/.test(query);
+      query = query.replace(/全部/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!query) return null;
       // 公務單位、政府機關：全部列出；澎湖縣政府＝縣政府
       const all = /公務單位|政府機關|公家機關|機關/.test(query);
       const words = all ? [] : query.split(/\s+/).map(w => w.replace(/^澎湖縣?(?=\S{2})/, '')).filter(w => w.length >= 2 && !REGION_NAMES.some(r => w === r || w === r.slice(0, 2)));
@@ -7945,6 +7978,7 @@ ${blocks.join('\n\n')}
       const regs = regionsIn(query);
       const list = allData.filter(d => d.type === GOV_T && (!regs.length || regs.includes(d.region)) && words.every(w => [d.name, (d.raw || {})['類別'], (d.raw || {})['名稱']].join(' ').includes(w)));
       if (!list.length) return null;
+      if (!allAsk && !regs.length) { const pk = await regionPick(query, list); if (pk) return pk; }
       const cell = v => valid(v) ? String(v) : '—';
       const sorted = byArea(list);
       const rows = sorted.map(d => { const r = d.raw || {}; return [areaOf(d), cell(d.name), cell(r['地址']), cell(r['電話'])]; });
