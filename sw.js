@@ -1,4 +1,4 @@
-const VERSION = 'bearbao-2026-12-12-v150';
+const VERSION = 'bearbao-2026-12-12-v149';
 const SHELL_CACHE = `bearbao-shell-${VERSION}`;
 const DATA_CACHE = 'bearbao-sheet-data';
 const LIB_CACHE = 'bearbao-libs';
