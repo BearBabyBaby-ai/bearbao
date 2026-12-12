@@ -8951,6 +8951,19 @@ ${blocks.join('\n\n')}
       const t = todayKey(), nm = key === t ? '今天' : key === addDays(t, 1) ? '明天' : key === addDays(t, 2) ? '後天' : '';
       return `${nm}${wk(key)}\n${out.join('\n')}`;
     }
+    // 新增生日到特殊日期（和月曆「新增特殊日期」同一個寫入方式）；同一個名字已經有了就不重複新增
+    async function addBirthday(name, date) {
+      if (!Fin.ready()) return '財務管理還沒連線，請先到熊寶系統的「財務管理」完成連線';
+      try { if (Cal.load) await Cal.load(); } catch (_) { /* 照樣新增 */ }
+      const had = (Cal.every ? Cal.every() : Cal.all()).find(it => plainText(it.name) === name);
+      if (had) return `${name}已經有了：${had.start.slice(5)}（每年）`;
+      try {
+        const r = await Fin.call('addCalendarItem', { kind: 'special', item: { '名稱': name, '日期': date, '時間': '' } });
+        Cal.addRow('special', r.head, r.row);
+        Fin.sync(true).catch(() => {});
+        return `✅ 已新增：${name} ${date.slice(5)}（每年）`;
+      } catch (e) { return `新增失敗：${e.message}`; }
+    }
     // 熊寶系統目前載入的版本與網站上的最新版本（版本號在 sw.js 第一行）
     const verOf = async () => { try { const t = await (await fetch(`sw.js?t=${Date.now()}`, { cache: 'no-store' })).text(); const m = t.match(/-(v\d+)'/); return m ? m[1] : ''; } catch (_) { return ''; } };
     const loadedVer = verOf();
@@ -8995,6 +9008,13 @@ ${blocks.join('\n\n')}
       try {
         // 查帳、某項花費（熊寶系統才能查；熊寶桌寵獨立版只能查詢、不串財務）
         if (QO && /生日/.test(s)) return '此工作環境只能查詢，生日請到熊寶系統';
+        // 說了某人生日和日期（雅純生日 07/11、新增 雅純生日 7月11日、雅純的生日是 7/11）：資料裡沒有就新增到特殊日期
+        if (!QO && /生日/.test(raw) && !/哪天|哪一天|幾號|幾月|什麼時候|何時|嗎|呢|誰|查|有沒有|多久|還有幾天|[?？]/.test(raw)) {
+          const dm = raw.match(/(?:(\d{4})\s*[\/.年-]\s*)?(\d{1,2})\s*[\/.月-]\s*(\d{1,2})\s*[日號]?/);
+          const name = dm ? raw.replace(dm[0], ' ').replace(/新增|加入|加上|記住|記一下|記下來?|幫我|請|設定|紀錄|記錄|的|是|在|為|生日|[，,。：:！!\s]/g, '') : '';
+          const mo = dm ? Number(dm[2]) : 0, da = dm ? Number(dm[3]) : 0;
+          if (dm && name && mo >= 1 && mo <= 12 && da >= 1 && da <= 31) return await addBirthday(`${name}生日`, `${dm[1] || todayKey().slice(0, 4)}/${pad2(mo)}/${pad2(da)}`);
+        }
         if (LEDGER_Q.test(s) && !/\d\s*(?:元|塊)?$/.test(s)) return QO ? '此工作環境只能查詢，查帳請到熊寶系統' : await ledgerQuery(s);
         // 注音輸入法忘了切中文（例如 njo61u04hk4）：英文字母、數字、聲調鍵混在一起，又不是航班代號、日期、金額
         if (/^[a-z0-9 ,.\/;\-]+$/i.test(s) && (s.match(/[a-z]/gi) || []).length >= 3 && /[a-z][0-9 ]|[0-9][a-z]/i.test(s)
