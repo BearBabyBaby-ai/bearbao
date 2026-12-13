@@ -29,6 +29,7 @@ public class BearLockPlugin extends Plugin {
 
     @PluginMethod
     public void pick(PluginCall call) {
+        if (OsMain.check(getContext())) { call.reject("已由熊寶WebOS負責"); return; }
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("image/*");
@@ -67,6 +68,7 @@ public class BearLockPlugin extends Plugin {
         new Thread(new Runnable() {
             @Override
             public void run() {
+                if (on && OsMain.check(ctx)) { call.reject("已由熊寶WebOS負責"); return; }
                 if (on) {
                     if (!LockCalendar.bgFile(ctx).exists()) { call.reject("請先選擇鎖屏照片"); return; }
                     LockCalendar.setEnabled(ctx, true);

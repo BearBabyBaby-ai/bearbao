@@ -121,7 +121,22 @@ function build(list, now) {
   return out.slice(0, MAX);
 }
 
+// 手機也裝了熊寶WebOS：通知交給 WebOS，這邊排過的全部取消
+function osMain() { return kvGet('xb.osMain') === '1'; }
+function cancelAll() {
+  var prev = {};
+  try { prev = JSON.parse(kvGet('xb.scheduled') || '{}'); } catch (e) { prev = {}; }
+  var now = Date.now(), cancel = [];
+  Object.keys(prev).forEach(function (id) {
+    if (prev[id] > now) cancel.push({ id: Number(id), title: '', body: '', scheduleAt: '2099-01-01T00:00:00.000Z', smallIcon: 'ic_stat_bear' });
+  });
+  if (cancel.length) CapacitorNotifications.schedule(cancel);
+  kvSet('xb.scheduled', '{}');
+  return 0;
+}
+
 function schedule(list) {
+  if (osMain()) return cancelAll();
   var now = Date.now();
   var items = build(list, now);
   var notes = items.map(function (it) {
@@ -180,6 +195,7 @@ addEventListener('setWidget', function (resolve, reject, args) {
 // 檢查提醒並排定通知：App 開著時直接帶入最新資料；背景執行時每 3 小時向雲端取一次（不存資料；沒取新資料時沿用已排定的通知）
 addEventListener('checkReminders', function (resolve, reject, args) {
   try {
+    if (osMain()) { resolve({ count: cancelAll(), osMain: true }); return; }
     if (args && args.reminders) {
       kvSet('xb.fetched', String(Date.now()));
       resolve({ count: schedule(args.reminders) });

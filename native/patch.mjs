@@ -7,8 +7,8 @@ const A = 'android/app';
 const RES = `${A}/src/main/res`;
 const ICON = '../icons/icon-512.png';
 const MASK = '../icons/icon-maskable-512.png';
-const VERSION_CODE = 39;
-const VERSION_NAME = '2.6.12';
+const VERSION_CODE = 40;
+const VERSION_NAME = '2.6.13';
 const BAR = '#0a6fb3';
 const BG = '#fef8e4';
 
@@ -40,6 +40,8 @@ edit(`${A}/src/main/AndroidManifest.xml`, s => {
     '    <uses-feature android:name="android.hardware.camera" android:required="false" />',
     '    <uses-feature android:name="android.hardware.location.gps" android:required="false" />'
   ].join('\n'));
+  // 檢查手機是否也裝了熊寶WebOS（Android 11 起要先宣告）
+  s = must(s, '    <application', '    <queries>\n        <package android:name="com.bearbaby.webos" />\n    </queries>\n    <application');
   // 點通知時打開 App
   s = s.replace(/(<category android:name="android\.intent\.category\.LAUNCHER" \/>\s*<\/intent-filter>)/, `$1
             <intent-filter>
@@ -66,6 +68,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(BearLockPlugin.class);   // 鎖屏月曆
         registerPlugin(BearScanPlugin.class);   // 發票 QR 掃描
         super.onCreate(savedInstanceState);
+        OsMain.check(this);   // 也裝了熊寶WebOS：小工具、鎖屏、通知交給 WebOS
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
@@ -104,8 +107,15 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        OsMain.check(this);
+    }
+
+    @Override
     public void onPause() {
         super.onPause();
+        if (OsMain.check(this)) return;   // 由熊寶WebOS負責時不更新
         ReminderWidget.refresh(this);   // 離開 App 時更新桌面小工具
         LockCalendar.refreshAsync(this);   // 以及鎖屏月曆
     }
@@ -113,7 +123,7 @@ public class MainActivity extends BridgeActivity {
 `);
 
 // 3-1. 桌面小工具「熊寶貼心提醒」
-for (const f of ['WidgetData.java', 'ReminderWidget.java', 'ReminderListService.java', 'AreaPickerActivity.java', 'Lunar.java', 'LockCalendar.java', 'LockCalReceiver.java', 'BearLockPlugin.java', 'BgSync.java', 'BearScanPlugin.java', 'RemDates.java']) fs.copyFileSync(`widget/${f}`, `${javaDir}/${f}`);
+for (const f of ['WidgetData.java', 'ReminderWidget.java', 'ReminderListService.java', 'AreaPickerActivity.java', 'Lunar.java', 'LockCalendar.java', 'LockCalReceiver.java', 'BearLockPlugin.java', 'BgSync.java', 'BearScanPlugin.java', 'RemDates.java', 'OsMain.java']) fs.copyFileSync(`widget/${f}`, `${javaDir}/${f}`);
 for (const [from, to] of [['reminder_widget.xml', 'layout'], ['widget_item.xml', 'layout'], ['reminder_widget_info.xml', 'xml'], ['widget_strings.xml', 'values']]) {
   fs.mkdirSync(`${RES}/${to}`, { recursive: true });
   fs.copyFileSync(`widget/${from}`, `${RES}/${to}/${from}`);

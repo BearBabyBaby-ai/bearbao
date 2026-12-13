@@ -14,6 +14,7 @@ public class LockCalReceiver extends BroadcastReceiver {
             @Override
             public void run() {
                 try {
+                    if (OsMain.check(app)) return;   /* 由熊寶WebOS負責 */
                     boolean changed = BgSync.run(app);   /* 先自己去抓最新資料（不用開 App） */
                     LockCalendar.refresh(app, false);
                     if (changed) ReminderWidget.render(app);
